@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "82851565274",
+    "project_id": "clap24-bbe7e",
+    "storage_bucket": "clap24-bbe7e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:82851565274:android:59045c900739a7c74c9fe3",
+        "android_client_info": {
+          "package_name": "com.example.clap24"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBwnbhOZ2vdnJ8LAtVufjSZuqj96NA4ylk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
