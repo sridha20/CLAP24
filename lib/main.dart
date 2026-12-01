@@ -1,25 +1,47 @@
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 import 'firebase_options.dart';
-
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
-  runApp(const ClapApp());
-}
-
-// --------------------------------------------------
-// CLAP THEME
-// --------------------------------------------------
 
 const Color clapPurple = Color(0xFF704477);
 const Color clapBackground = Color(0xFFF8F8F9);
 const Color clapText = Color(0xFF202027);
 const Color clapMuted = Color(0xFF85858F);
+
+// Converts Hindi numerals into English numerals.
+class EnglishDigitsFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final converted = newValue.text.replaceAllMapped(
+      RegExp(r'[\u0966-\u096F]'),
+      (match) {
+        return String.fromCharCode(
+          match.group(0)!.codeUnitAt(0) - 0x0966 + 0x0030,
+        );
+      },
+    );
+
+    return newValue.copyWith(
+      text: converted,
+      selection: newValue.selection,
+    );
+  }
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  runApp(const ClapApp());
+}
 
 class ClapApp extends StatelessWidget {
   const ClapApp({super.key});
@@ -27,8 +49,9 @@ class ClapApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      debugShowCheckedModeBanner: false,
       title: 'CLAP',
+      debugShowCheckedModeBanner: false,
+      locale: const Locale('en', 'US'),
       theme: ThemeData(
         useMaterial3: true,
         scaffoldBackgroundColor: clapBackground,
@@ -36,17 +59,14 @@ class ClapApp extends StatelessWidget {
           seedColor: clapPurple,
           brightness: Brightness.light,
         ),
-        fontFamily: 'Arial',
+        fontFamily: 'Roboto',
       ),
       home: const AuthGate(),
     );
   }
 }
 
-// --------------------------------------------------
-// AUTHENTICATION GATE
-// --------------------------------------------------
-
+// Checks whether the user is logged in.
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
 
@@ -73,10 +93,7 @@ class AuthGate extends StatelessWidget {
   }
 }
 
-// --------------------------------------------------
-// LOGIN AND SIGNUP PAGE
-// --------------------------------------------------
-
+// Authentication screen.
 class AuthPage extends StatefulWidget {
   const AuthPage({super.key});
 
@@ -85,21 +102,17 @@ class AuthPage extends StatefulWidget {
 }
 
 class _AuthPageState extends State<AuthPage> {
-  final FirebaseAuth _auth = FirebaseAuth.instance;
-
-  final TextEditingController emailController = TextEditingController();
-  final TextEditingController passwordController = TextEditingController();
-  final TextEditingController phoneController = TextEditingController();
-  final TextEditingController otpController = TextEditingController();
+  final emailController = TextEditingController();
+  final passwordController = TextEditingController();
+  final phoneController = TextEditingController();
+  final otpController = TextEditingController();
 
   bool isLogin = true;
-  bool usePhone = false;
+  bool isLoading = false;
   bool obscurePassword = true;
-  bool loading = false;
   bool otpSent = false;
 
-  String? verificationId;
-  String errorMessage = '';
+  String verificationId = '';
 
   @override
   void dispose() {
@@ -110,70 +123,53 @@ class _AuthPageState extends State<AuthPage> {
     super.dispose();
   }
 
-  void showError(String message) {
+  void showMessage(String message) {
     if (!mounted) return;
-    setState(() {
-      errorMessage = message;
-    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
-  String readableError(FirebaseAuthException e) {
-    switch (e.code) {
-      case 'email-already-in-use':
-        return 'This email is already registered. Please log in.';
-      case 'invalid-email':
-        return 'Please enter a valid email address.';
-      case 'weak-password':
-        return 'Please choose a stronger password.';
-      case 'user-not-found':
-      case 'wrong-password':
-      case 'invalid-credential':
-        return 'Incorrect email or password.';
-      case 'too-many-requests':
-        return 'Too many attempts. Please try again later.';
-      case 'network-request-failed':
-        return 'Network error. Please check your internet connection.';
-      default:
-        return e.message ?? 'Something went wrong. Please try again.';
-    }
-  }
-
-  Future<void> emailAuthentication() async {
-    FocusScope.of(context).unfocus();
-
+  Future<void> authenticateWithEmail() async {
     final email = emailController.text.trim();
     final password = passwordController.text;
 
     if (email.isEmpty || password.isEmpty) {
-      showError('Please enter your email and password.');
+      showMessage('Please enter your email and password.');
       return;
     }
 
-    setState(() {
-      loading = true;
-      errorMessage = '';
-    });
+    if (!email.contains('@')) {
+      showMessage('Please enter a valid email address.');
+      return;
+    }
+
+    if (!isLogin && password.length < 6) {
+      showMessage('Password must contain at least 6 characters.');
+      return;
+    }
+
+    setState(() => isLoading = true);
 
     try {
       if (isLogin) {
-        await _auth.signInWithEmailAndPassword(
+        await FirebaseAuth.instance.signInWithEmailAndPassword(
           email: email,
           password: password,
         );
       } else {
-        await _auth.createUserWithEmailAndPassword(
+        await FirebaseAuth.instance.createUserWithEmailAndPassword(
           email: email,
           password: password,
         );
       }
     } on FirebaseAuthException catch (e) {
-      showError(readableError(e));
-    } catch (_) {
-      showError('Something went wrong. Please try again.');
+      showMessage(e.message ?? 'Authentication failed.');
+    } catch (e) {
+      showMessage('Something went wrong. Please try again.');
     } finally {
-      if (mounted) {
-        setState(() => loading = false);
-      }
+      if (mounted) setState(() => isLoading = false);
     }
   }
 
@@ -181,162 +177,207 @@ class _AuthPageState extends State<AuthPage> {
     final email = emailController.text.trim();
 
     if (email.isEmpty) {
-      showError('Enter your email address first.');
+      showMessage('Enter your email address first.');
       return;
     }
 
     try {
-      await _auth.sendPasswordResetEmail(email: email);
-
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Password reset email sent. Check your inbox.'),
-        ),
-      );
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      showMessage('Password reset email sent. Check your inbox.');
     } on FirebaseAuthException catch (e) {
-      showError(readableError(e));
+      showMessage(e.message ?? 'Could not send reset email.');
     }
   }
 
-  Future<void> sendPhoneOtp() async {
-    FocusScope.of(context).unfocus();
-
+  Future<void> sendPhoneOTP() async {
     final phone = phoneController.text.trim();
 
-    if (phone.isEmpty || !phone.startsWith('+')) {
-      showError('Enter your phone number with country code, e.g. +91.');
+    if (phone.isEmpty || phone.length < 10) {
+      showMessage('Enter a valid phone number.');
       return;
     }
 
-    setState(() {
-      loading = true;
-      errorMessage = '';
-    });
+    setState(() => isLoading = true);
 
     try {
-      await _auth.verifyPhoneNumber(
+      await FirebaseAuth.instance.verifyPhoneNumber(
         phoneNumber: phone,
-        timeout: const Duration(seconds: 60),
-
         verificationCompleted: (PhoneAuthCredential credential) async {
-          try {
-            await _auth.signInWithCredential(credential);
-          } on FirebaseAuthException catch (e) {
-            showError(readableError(e));
-          }
+          await FirebaseAuth.instance.signInWithCredential(credential);
         },
-
         verificationFailed: (FirebaseAuthException e) {
-          showError(readableError(e));
-          if (mounted) setState(() => loading = false);
+          showMessage(e.message ?? 'Phone verification failed.');
         },
-
         codeSent: (String id, int? resendToken) {
           if (!mounted) return;
 
           setState(() {
             verificationId = id;
             otpSent = true;
-            loading = false;
-            errorMessage = '';
           });
-        },
 
+          showMessage('Verification code sent.');
+        },
         codeAutoRetrievalTimeout: (String id) {
           verificationId = id;
         },
       );
     } on FirebaseAuthException catch (e) {
-      showError(readableError(e));
-      if (mounted) setState(() => loading = false);
-    } catch (_) {
-      showError('Unable to send OTP. Please try again.');
-      if (mounted) setState(() => loading = false);
+      showMessage(e.message ?? 'Could not send OTP.');
+    } catch (e) {
+      showMessage('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) setState(() => isLoading = false);
     }
   }
 
-  Future<void> verifyPhoneOtp() async {
+  Future<void> verifyPhoneOTP() async {
     final code = otpController.text.trim();
 
-    if (code.isEmpty || verificationId == null) {
-      showError('Enter the OTP sent to your phone.');
+    if (code.isEmpty || verificationId.isEmpty) {
+      showMessage('Enter the verification code.');
       return;
     }
 
-    setState(() {
-      loading = true;
-      errorMessage = '';
-    });
+    setState(() => isLoading = true);
 
     try {
       final credential = PhoneAuthProvider.credential(
-        verificationId: verificationId!,
+        verificationId: verificationId,
         smsCode: code,
       );
 
-      await _auth.signInWithCredential(credential);
+      await FirebaseAuth.instance.signInWithCredential(credential);
     } on FirebaseAuthException catch (e) {
-      showError(readableError(e));
-    } catch (_) {
-      showError('OTP verification failed. Please try again.');
+      showMessage(e.message ?? 'Invalid verification code.');
+    } catch (e) {
+      showMessage('Verification failed. Please try again.');
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted) setState(() => isLoading = false);
     }
   }
 
-  Widget inputField({
-    required TextEditingController controller,
-    required String hint,
-    required IconData icon,
-    bool password = false,
-    TextInputType keyboard = TextInputType.text,
+  InputDecoration fieldDecoration(
+    String label,
+    IconData icon, {
+    Widget? suffix,
   }) {
-    return TextField(
-      controller: controller,
-      obscureText: password && obscurePassword,
-      keyboardType: keyboard,
-      decoration: InputDecoration(
-        hintText: hint,
-        prefixIcon: Icon(icon, color: clapMuted, size: 20),
-        suffixIcon: password
-            ? IconButton(
-                onPressed: () {
-                  setState(() => obscurePassword = !obscurePassword);
-                },
-                icon: Icon(
-                  obscurePassword
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
-                ),
-              )
-            : null,
-        filled: true,
-        fillColor: Colors.white,
-        contentPadding: const EdgeInsets.symmetric(vertical: 17),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFFEAEAEA)),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFFEAEAEA)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: clapPurple),
-        ),
+    return InputDecoration(
+      labelText: label,
+      prefixIcon: Icon(icon, color: clapMuted),
+      suffixIcon: suffix,
+      filled: true,
+      fillColor: Colors.white,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide.none,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Color(0xFFEAE8ED)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: clapPurple, width: 1.5),
       ),
     );
   }
 
-  Widget primaryButton(String text, VoidCallback onPressed) {
+  Widget buildEmailFields() {
+    return Column(
+      children: [
+        TextField(
+          controller: emailController,
+          keyboardType: TextInputType.emailAddress,
+          textDirection: TextDirection.ltr,
+          textAlign: TextAlign.left,
+          textCapitalization: TextCapitalization.none,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: fieldDecoration(
+            'Email address',
+            Icons.email_outlined,
+          ),
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: passwordController,
+          obscureText: obscurePassword,
+          textDirection: TextDirection.ltr,
+          decoration: fieldDecoration(
+            'Password',
+            Icons.lock_outline,
+            suffix: IconButton(
+              onPressed: () {
+                setState(() => obscurePassword = !obscurePassword);
+              },
+              icon: Icon(
+                obscurePassword
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined,
+              ),
+            ),
+          ),
+        ),
+        if (isLogin)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: resetPassword,
+              child: const Text(
+                'Forgot password?',
+                style: TextStyle(color: clapPurple),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget buildPhoneFields() {
+    return Column(
+      children: [
+        TextField(
+          controller: phoneController,
+          keyboardType: TextInputType.phone,
+          textDirection: TextDirection.ltr,
+          inputFormatters: [
+            EnglishDigitsFormatter(),
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9+]')),
+            LengthLimitingTextInputFormatter(16),
+          ],
+          decoration: fieldDecoration(
+            'Phone number (include country code, e.g. +91)',
+            Icons.phone_outlined,
+          ),
+        ),
+        if (otpSent) ...[
+          const SizedBox(height: 16),
+          TextField(
+            controller: otpController,
+            keyboardType: TextInputType.number,
+            textDirection: TextDirection.ltr,
+            inputFormatters: [
+              EnglishDigitsFormatter(),
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(6),
+            ],
+            decoration: fieldDecoration(
+              'Enter 6-digit OTP',
+              Icons.verified_user_outlined,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget primaryButton(String label, VoidCallback onPressed) {
     return SizedBox(
       width: double.infinity,
-      height: 53,
+      height: 54,
       child: FilledButton(
-        onPressed: loading ? null : onPressed,
+        onPressed: isLoading ? null : onPressed,
         style: FilledButton.styleFrom(
           backgroundColor: clapPurple,
           foregroundColor: Colors.white,
@@ -344,20 +385,20 @@ class _AuthPageState extends State<AuthPage> {
             borderRadius: BorderRadius.circular(14),
           ),
         ),
-        child: loading
+        child: isLoading
             ? const SizedBox(
-                height: 21,
-                width: 21,
+                height: 22,
+                width: 22,
                 child: CircularProgressIndicator(
                   color: Colors.white,
                   strokeWidth: 2,
                 ),
               )
             : Text(
-                text,
+                label,
                 style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
       ),
@@ -370,99 +411,59 @@ class _AuthPageState extends State<AuthPage> {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 27, vertical: 25),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SizedBox(height: 25),
-                const Center(
-                  child: Text(
-                    'CLAP',
-                    style: TextStyle(
-                      fontSize: 38,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 7,
-                      color: clapPurple,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                const Center(
-                  child: Text(
-                    'Your creative industry network.',
-                    style: TextStyle(fontSize: 14, color: clapMuted),
-                  ),
-                ),
-                const SizedBox(height: 48),
-
-                Text(
-                  usePhone
-                      ? 'Continue with phone'
-                      : isLogin
-                          ? 'Welcome back'
-                          : 'Create your account',
-                  style: const TextStyle(
-                    fontSize: 27,
-                    fontWeight: FontWeight.bold,
-                    color: clapText,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  usePhone
-                      ? 'Verify your phone number to continue.'
-                      : isLogin
-                          ? 'Log in to discover your next opportunity.'
-                          : 'Join the creative community on CLAP.',
-                  style: const TextStyle(fontSize: 14, color: clapMuted),
-                ),
-                const SizedBox(height: 27),
-
-                if (!usePhone) ...[
-                  inputField(
-                    controller: emailController,
-                    hint: 'Email address',
-                    icon: Icons.email_outlined,
-                    keyboard: TextInputType.emailAddress,
-                  ),
-                  const SizedBox(height: 15),
-                  inputField(
-                    controller: passwordController,
-                    hint: 'Password',
-                    icon: Icons.lock_outline,
-                    password: true,
-                  ),
-                  if (isLogin)
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: resetPassword,
-                        child: const Text(
-                          'Forgot password?',
-                          style: TextStyle(color: clapPurple),
-                        ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 26,
+              vertical: 30,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 25),
+                  const Center(
+                    child: Text(
+                      'CLAP',
+                      style: TextStyle(
+                        fontSize: 42,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 5,
+                        color: clapPurple,
                       ),
                     ),
-                  const SizedBox(height: 15),
-                  primaryButton(
-                    isLogin ? 'Log in' : 'Create account',
-                    emailAuthentication,
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 12),
                   Center(
-                    child: TextButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          usePhone = true;
-                          errorMessage = '';
-                        });
-                      },
-                      icon: const Icon(Icons.phone_outlined, size: 19),
-                      label: const Text('Continue with phone number'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: clapPurple,
+                    child: Text(
+                      isLogin
+                          ? 'Welcome back'
+                          : 'Create your CLAP account',
+                      style: const TextStyle(
+                        fontSize: 25,
+                        fontWeight: FontWeight.bold,
+                        color: clapText,
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  Center(
+                    child: Text(
+                      isLogin
+                          ? 'Sign in to connect with the creative industry.'
+                          : 'Join a network built for creative professionals.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: clapMuted,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 35),
+                  buildEmailFields(),
+                  const SizedBox(height: 22),
+                  primaryButton(
+                    isLogin ? 'Log In' : 'Create Account',
+                    authenticateWithEmail,
                   ),
                   const SizedBox(height: 15),
                   Center(
@@ -470,112 +471,54 @@ class _AuthPageState extends State<AuthPage> {
                       onPressed: () {
                         setState(() {
                           isLogin = !isLogin;
-                          errorMessage = '';
+                          otpSent = false;
                         });
                       },
-                      child: Text.rich(
-                        TextSpan(
-                          style: const TextStyle(color: clapMuted),
-                          children: [
-                            TextSpan(
-                              text: isLogin
-                                  ? "Don't have an account? "
-                                  : 'Already have an account? ',
-                            ),
-                            TextSpan(
-                              text: isLogin ? 'Sign up' : 'Log in',
-                              style: const TextStyle(
-                                color: clapPurple,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
+                      child: Text(
+                        isLogin
+                            ? "Don't have an account? Sign up"
+                            : 'Already have an account? Log in',
+                        style: const TextStyle(
+                          color: clapPurple,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
-                  ),
-                ] else ...[
-                  inputField(
-                    controller: phoneController,
-                    hint: 'Phone number (e.g. +919876543210)',
-                    icon: Icons.phone_outlined,
-                    keyboard: TextInputType.phone,
-                  ),
-                  if (otpSent) ...[
-                    const SizedBox(height: 15),
-                    inputField(
-                      controller: otpController,
-                      hint: 'Enter 6-digit OTP',
-                      icon: Icons.sms_outlined,
-                      keyboard: TextInputType.number,
-                    ),
-                  ],
-                  const SizedBox(height: 22),
-                  primaryButton(
-                    otpSent ? 'Verify OTP' : 'Send OTP',
-                    otpSent ? verifyPhoneOtp : sendPhoneOtp,
                   ),
                   const SizedBox(height: 12),
-                  if (otpSent)
-                    Center(
-                      child: TextButton(
-                        onPressed: loading
-                            ? null
-                            : () {
-                                setState(() {
-                                  otpSent = false;
-                                  otpController.clear();
-                                });
-                              },
-                        child: const Text(
-                          'Change phone number',
-                          style: TextStyle(color: clapPurple),
+                  const Row(
+                    children: [
+                      Expanded(child: Divider()),
+                      Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          'OR',
+                          style: TextStyle(color: clapMuted),
                         ),
                       ),
-                    ),
-                  Center(
-                    child: TextButton(
-                      onPressed: () {
-                        setState(() {
-                          usePhone = false;
-                          otpSent = false;
-                          errorMessage = '';
-                        });
-                      },
-                      child: const Text(
-                        'Back to email login',
-                        style: TextStyle(color: clapPurple),
-                      ),
-                    ),
+                      Expanded(child: Divider()),
+                    ],
                   ),
-                ],
-
-                if (errorMessage.isNotEmpty) ...[
-                  const SizedBox(height: 15),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(13),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFEEEE),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
+                  const SizedBox(height: 22),
+                  buildPhoneFields(),
+                  const SizedBox(height: 16),
+                  primaryButton(
+                    otpSent ? 'Verify OTP' : 'Send OTP',
+                    otpSent ? verifyPhoneOTP : sendPhoneOTP,
+                  ),
+                  const SizedBox(height: 25),
+                  const Center(
                     child: Text(
-                      errorMessage,
-                      style: const TextStyle(
-                        color: Colors.red,
-                        fontSize: 13,
+                      'By continuing, you agree to use CLAP responsibly.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: clapMuted,
+                        fontSize: 12,
                       ),
                     ),
                   ),
                 ],
-                const SizedBox(height: 25),
-                const Center(
-                  child: Text(
-                    'A network for people who create.',
-                    style: TextStyle(fontSize: 12, color: clapMuted),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -584,10 +527,7 @@ class _AuthPageState extends State<AuthPage> {
   }
 }
 
-// --------------------------------------------------
-// HOME PAGE AND NAVIGATION
-// --------------------------------------------------
-
+// Main CLAP navigation.
 class ClapHomePage extends StatefulWidget {
   const ClapHomePage({super.key});
 
@@ -596,74 +536,27 @@ class ClapHomePage extends StatefulWidget {
 }
 
 class _ClapHomePageState extends State<ClapHomePage> {
-  int selectedTab = 0;
-  String selectedCategory = 'All';
+  int selectedIndex = 0;
 
-  final List<String> categories = [
-    'All', 'Casting', 'Crew', 'Projects', 'Internships',
+  final pages = const [
+    HomeTab(),
+    ExploreTab(),
+    PostTab(),
+    MessagesTab(),
+    ProfileTab(),
   ];
-
-  final List<Map<String, String>> opportunities = [
-    {
-      'type': 'CASTING',
-      'title': 'Lead Actress Required',
-      'project': 'Independent Short Film',
-      'location': 'Hyderabad, India',
-      'details': 'Female actor • 20–28 years',
-      'payment': 'Paid',
-      'category': 'Casting',
-      'initials': 'SF',
-    },
-    {
-      'type': 'CREW',
-      'title': 'Looking for a Cinematographer',
-      'project': 'The Last Frame',
-      'location': 'Mumbai, India',
-      'details': '2–3 years experience preferred',
-      'payment': 'Negotiable',
-      'category': 'Crew',
-      'initials': 'LF',
-    },
-    {
-      'type': 'PROJECT',
-      'title': 'Independent Documentary Project',
-      'project': 'Stories of India',
-      'location': 'Remote / India',
-      'details': 'Open to creative collaborators',
-      'payment': 'Collaboration',
-      'category': 'Projects',
-      'initials': 'SI',
-    },
-    {
-      'type': 'INTERNSHIP',
-      'title': 'Film Production Intern',
-      'project': 'Studio Collective',
-      'location': 'Hyderabad, India',
-      'details': 'Students and freshers welcome',
-      'payment': 'Internship',
-      'category': 'Internships',
-      'initials': 'SC',
-    },
-  ];
-
-  List<Map<String, String>> get filteredOpportunities {
-    if (selectedCategory == 'All') return opportunities;
-    return opportunities
-        .where((item) => item['category'] == selectedCategory)
-        .toList();
-  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(bottom: false, child: _buildSelectedPage()),
+      body: pages[selectedIndex],
       bottomNavigationBar: NavigationBar(
-        selectedIndex: selectedTab,
-        onDestinationSelected: (index) {
-          setState(() => selectedTab = index);
-        },
+        selectedIndex: selectedIndex,
         backgroundColor: Colors.white,
-        indicatorColor: const Color(0xFFF0EAF2),
+        indicatorColor: clapPurple.withValues(alpha: 0.12),
+        onDestinationSelected: (index) {
+          setState(() => selectedIndex = index);
+        },
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.home_outlined),
@@ -676,8 +569,8 @@ class _ClapHomePageState extends State<ClapHomePage> {
             label: 'Explore',
           ),
           NavigationDestination(
-            icon: Icon(Icons.add_circle_outline, size: 28),
-            selectedIcon: Icon(Icons.add_circle, size: 28),
+            icon: Icon(Icons.add_circle_outline),
+            selectedIcon: Icon(Icons.add_circle),
             label: 'Post',
           ),
           NavigationDestination(
@@ -694,356 +587,113 @@ class _ClapHomePageState extends State<ClapHomePage> {
       ),
     );
   }
-
-  Widget _buildSelectedPage() {
-    switch (selectedTab) {
-      case 0:
-        return _buildHomeFeed();
-      case 1:
-        return const ExplorePage();
-      case 2:
-        return const PlaceholderPage(
-          title: 'Create a post',
-          subtitle: 'Share an opportunity or project on CLAP.',
-          icon: Icons.add_circle_outline,
-        );
-      case 3:
-        return const PlaceholderPage(
-          title: 'Messages',
-          subtitle: 'Your conversations will appear here.',
-          icon: Icons.chat_bubble_outline,
-        );
-      case 4:
-        return const ProfilePage();
-      default:
-        return _buildHomeFeed();
-    }
-  }
-
-  Widget _buildHomeFeed() {
-    return CustomScrollView(
-      slivers: [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            child: Row(
-              children: [
-                const Text(
-                  'CLAP',
-                  style: TextStyle(
-                    fontSize: 25,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 3,
-                    color: clapPurple,
-                  ),
-                ),
-                const Spacer(),
-                IconButton(
-                  onPressed: () {},
-                  icon: const Icon(Icons.notifications_none_rounded),
-                ),
-                IconButton(
-                  onPressed: () {},
-                  icon: const Icon(Icons.chat_bubble_outline_rounded),
-                ),
-              ],
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Opportunities',
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.bold,
-                    color: clapText,
-                    letterSpacing: -0.7,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Find your next creative opportunity.',
-                  style: TextStyle(fontSize: 14, color: clapMuted),
-                ),
-              ],
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: SizedBox(
-            height: 46,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              scrollDirection: Axis.horizontal,
-              itemCount: categories.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 9),
-              itemBuilder: (context, index) {
-                final category = categories[index];
-                final isSelected = selectedCategory == category;
-                return ChoiceChip(
-                  label: Text(category),
-                  selected: isSelected,
-                  onSelected: (_) {
-                    setState(() => selectedCategory = category);
-                  },
-                  showCheckmark: false,
-                  selectedColor: clapPurple,
-                  backgroundColor: Colors.white,
-                  labelStyle: TextStyle(
-                    color: isSelected ? Colors.white : clapText,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  side: BorderSide(
-                    color: isSelected
-                        ? clapPurple
-                        : const Color(0xFFEAEAEA),
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(22),
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 27, 20, 14),
-            child: Row(
-              children: [
-                const Text(
-                  'Latest opportunities',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: clapText,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  '${filteredOpportunities.length} listings',
-                  style: const TextStyle(fontSize: 12, color: clapMuted),
-                ),
-              ],
-            ),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-          sliver: SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) => OpportunityCard(
-                opportunity: filteredOpportunities[index],
-              ),
-              childCount: filteredOpportunities.length,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 }
 
-// --------------------------------------------------
-// EXPLORE PAGE
-// --------------------------------------------------
+class HomeTab extends StatelessWidget {
+  const HomeTab({super.key});
 
-class ExplorePage extends StatefulWidget {
-  const ExplorePage({super.key});
-
-  @override
-  State<ExplorePage> createState() => _ExplorePageState();
-}
-
-class _ExplorePageState extends State<ExplorePage> {
-  final TextEditingController searchController = TextEditingController();
-  String searchText = '';
-
-  final List<Map<String, dynamic>> exploreCategories = [
-    {'title': 'Projects', 'icon': Icons.movie_outlined},
-    {'title': 'People', 'icon': Icons.person_search_outlined},
-    {'title': 'Casting', 'icon': Icons.campaign_outlined},
-    {'title': 'Crew', 'icon': Icons.groups_outlined},
-    {'title': 'Internships', 'icon': Icons.school_outlined},
-    {'title': 'Collaborations', 'icon': Icons.handshake_outlined},
+  static const opportunities = [
+    {
+      'title': 'Lead Actress Required',
+      'project': 'Independent Short Film',
+      'location': 'Hyderabad',
+      'type': 'Paid',
+      'category': 'Casting',
+    },
+    {
+      'title': 'Looking for a Cinematographer',
+      'project': 'The Last Frame',
+      'location': 'Mumbai',
+      'type': 'Negotiable',
+      'category': 'Crew',
+    },
+    {
+      'title': 'Independent Documentary Project',
+      'project': 'Stories of India',
+      'location': 'Remote',
+      'type': 'Collaboration',
+      'category': 'Projects',
+    },
+    {
+      'title': 'Film Production Intern',
+      'project': 'Studio Collective',
+      'location': 'Hyderabad',
+      'type': 'Internship',
+      'category': 'Internships',
+    },
   ];
 
   @override
-  void dispose() {
-    searchController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final filteredCategories = exploreCategories.where((item) {
-      return item['title']
-          .toString()
-          .toLowerCase()
-          .contains(searchText.toLowerCase());
-    }).toList();
-
-    return CustomScrollView(
-      slivers: [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 25, 20, 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Explore',
-                  style: TextStyle(
-                    fontSize: 27,
-                    fontWeight: FontWeight.bold,
-                    color: clapText,
-                  ),
-                ),
-                const SizedBox(height: 7),
-                const Text(
-                  'Discover people, projects and opportunities.',
-                  style: TextStyle(fontSize: 14, color: clapMuted),
-                ),
-                const SizedBox(height: 24),
-                TextField(
-                  controller: searchController,
-                  onChanged: (value) {
-                    setState(() => searchText = value);
-                  },
-                  decoration: InputDecoration(
-                    hintText: 'Search anything on CLAP...',
-                    hintStyle: const TextStyle(
-                      fontSize: 13,
-                      color: clapMuted,
-                    ),
-                    prefixIcon: const Icon(
-                      Icons.search,
-                      color: clapPurple,
-                    ),
-                    suffixIcon: searchText.isNotEmpty
-                        ? IconButton(
-                            onPressed: () {
-                              searchController.clear();
-                              setState(() => searchText = '');
-                            },
-                            icon: const Icon(Icons.close),
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: Colors.white,
-                    contentPadding:
-                        const EdgeInsets.symmetric(vertical: 16),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(15),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 30),
-                const Text(
-                  'Discover categories',
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.bold,
-                    color: clapText,
-                  ),
-                ),
-                const SizedBox(height: 16),
-              ],
-            ),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          sliver: SliverGrid(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) {
-                final item = filteredCategories[index];
-                return ExploreCategoryCard(
-                  title: item['title'],
-                  icon: item['icon'],
-                );
-              },
-              childCount: filteredCategories.length,
-            ),
-            gridDelegate:
-                const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 1.65,
-            ),
-          ),
-        ),
-        if (filteredCategories.isEmpty)
-          const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.all(25),
-              child: Center(
-                child: Text(
-                  'No matching categories found.',
-                  style: TextStyle(color: clapMuted),
+    return SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Row(
+            children: [
+              const Text(
+                'CLAP',
+                style: TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 2,
+                  color: clapPurple,
                 ),
               ),
-            ),
+              const Spacer(),
+              IconButton(
+                onPressed: () {},
+                icon: const Icon(Icons.notifications_none),
+              ),
+            ],
           ),
-      ],
-    );
-  }
-}
-
-// --------------------------------------------------
-// EXPLORE CATEGORY CARD
-// --------------------------------------------------
-
-class ExploreCategoryCard extends StatelessWidget {
-  final String title;
-  final IconData icon;
-
-  const ExploreCategoryCard({
-    super.key,
-    required this.title,
-    required this.icon,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFEDEDEF)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, color: clapPurple, size: 25),
-          const SizedBox(height: 11),
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
+          const SizedBox(height: 25),
+          const Text(
+            'Opportunities',
+            style: TextStyle(
+              fontSize: 26,
+              fontWeight: FontWeight.bold,
               color: clapText,
             ),
           ),
+          const SizedBox(height: 7),
+          const Text(
+            'Discover opportunities in the creative industry.',
+            style: TextStyle(color: clapMuted),
+          ),
+          const SizedBox(height: 22),
+          Wrap(
+            spacing: 9,
+            runSpacing: 9,
+            children: [
+              'All',
+              'Casting',
+              'Crew',
+              'Projects',
+              'Internships',
+            ].map((category) {
+              return Chip(
+                label: Text(category),
+                backgroundColor: category == 'All'
+                    ? clapPurple.withValues(alpha: 0.12)
+                    : Colors.white,
+                side: BorderSide(
+                  color: category == 'All'
+                      ? clapPurple
+                      : const Color(0xFFEAE8ED),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 15),
+          ...opportunities.map((opportunity) {
+            return OpportunityCard(opportunity: opportunity);
+          }),
         ],
       ),
     );
   }
 }
-
-// --------------------------------------------------
-// OPPORTUNITY CARD
-// --------------------------------------------------
 
 class OpportunityCard extends StatelessWidget {
   final Map<String, String> opportunity;
@@ -1055,193 +705,98 @@ class OpportunityCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
+    return Card(
+      color: Colors.white,
+      elevation: 0,
+      margin: const EdgeInsets.only(bottom: 15),
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(17),
-        border: Border.all(color: const Color(0xFFEDEDEF)),
+        side: const BorderSide(color: Color(0xFFEAE8ED)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 43,
-                height: 43,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF0EAF2),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  opportunity['initials']!,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: clapPurple,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      opportunity['project']!,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: clapText,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      opportunity['type']!,
-                      style: const TextStyle(
-                        fontSize: 10,
-                        letterSpacing: 1,
-                        fontWeight: FontWeight.bold,
-                        color: clapPurple,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                onPressed: () {},
-                icon: const Icon(
-                  Icons.bookmark_border,
-                  color: clapMuted,
-                  size: 22,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 17),
-          Text(
-            opportunity['title']!,
-            style: const TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.bold,
-              color: clapText,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              const Icon(
-                Icons.location_on_outlined,
-                size: 15,
-                color: clapMuted,
-              ),
-              const SizedBox(width: 5),
-              Text(
-                opportunity['location']!,
-                style: const TextStyle(fontSize: 12, color: clapMuted),
-              ),
-            ],
-          ),
-          const SizedBox(height: 7),
-          Text(
-            opportunity['details']!,
-            style: const TextStyle(fontSize: 12, color: clapMuted),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 11,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF3F1F4),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  opportunity['payment']!,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: clapPurple,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const Spacer(),
-              TextButton(
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Opportunity details will be added next.',
-                      ),
-                    ),
-                  );
-                },
-                child: const Text(
-                  'View details',
-                  style: TextStyle(
-                    color: clapPurple,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// --------------------------------------------------
-// PROFILE PAGE WITH SIGN OUT
-// --------------------------------------------------
-
-class ProfilePage extends StatelessWidget {
-  const ProfilePage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-
-    return Center(
       child: Padding(
-        padding: const EdgeInsets.all(25),
+        padding: const EdgeInsets.all(17),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.person_outline, size: 55, color: clapPurple),
-            const SizedBox(height: 18),
-            const Text(
-              'Your profile',
-              style: TextStyle(
-                fontSize: 23,
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: clapPurple.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    opportunity['category']!,
+                    style: const TextStyle(
+                      color: clapPurple,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                IconButton(
+                  onPressed: () {},
+                  icon: const Icon(Icons.bookmark_border),
+                ),
+              ],
+            ),
+            Text(
+              opportunity['title']!,
+              style: const TextStyle(
+                fontSize: 18,
                 fontWeight: FontWeight.bold,
                 color: clapText,
               ),
             ),
-            const SizedBox(height: 9),
+            const SizedBox(height: 7),
             Text(
-              user?.email ?? user?.phoneNumber ?? 'Signed in to CLAP',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: clapMuted, fontSize: 14),
+              opportunity['project']!,
+              style: const TextStyle(color: clapMuted),
             ),
-            const SizedBox(height: 25),
-            OutlinedButton.icon(
-              onPressed: () async {
-                await FirebaseAuth.instance.signOut();
-              },
-              icon: const Icon(Icons.logout),
-              label: const Text('Log out'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: clapPurple,
-                side: const BorderSide(color: clapPurple),
+            const SizedBox(height: 13),
+            Row(
+              children: [
+                const Icon(
+                  Icons.location_on_outlined,
+                  size: 17,
+                  color: clapMuted,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  opportunity['location']!,
+                  style: const TextStyle(color: clapMuted),
+                ),
+                const Spacer(),
+                Text(
+                  opportunity['type']!,
+                  style: const TextStyle(
+                    color: clapPurple,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Opportunity details coming soon.'),
+                    ),
+                  );
+                },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: clapPurple,
+                  side: const BorderSide(color: clapPurple),
+                ),
+                child: const Text('View details'),
               ),
             ),
           ],
@@ -1251,9 +806,181 @@ class ProfilePage extends StatelessWidget {
   }
 }
 
-// --------------------------------------------------
-// PLACEHOLDER PAGES
-// --------------------------------------------------
+class ExploreTab extends StatelessWidget {
+  const ExploreTab({super.key});
+
+  final categories = const [
+    'Projects',
+    'People',
+    'Casting',
+    'Crew',
+    'Internships',
+    'Collaborations',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          const Text(
+            'Explore',
+            style: TextStyle(
+              fontSize: 27,
+              fontWeight: FontWeight.bold,
+              color: clapText,
+            ),
+          ),
+          const SizedBox(height: 20),
+          TextField(
+            textDirection: TextDirection.ltr,
+            decoration: InputDecoration(
+              hintText: 'Search people, projects and opportunities',
+              prefixIcon: const Icon(Icons.search),
+              filled: true,
+              fillColor: Colors.white,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(15),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 25),
+          const Text(
+            'Discover',
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 15),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: categories.length,
+            gridDelegate:
+                const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 13,
+              mainAxisSpacing: 13,
+              childAspectRatio: 1.65,
+            ),
+            itemBuilder: (context, index) {
+              return Container(
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFFEAE8ED)),
+                ),
+                child: Text(
+                  categories[index],
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 15,
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class PostTab extends StatelessWidget {
+  const PostTab({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const PlaceholderPage(
+      title: 'Create a post',
+      subtitle: 'Share a project or opportunity with the CLAP community.',
+      icon: Icons.add_circle_outline,
+    );
+  }
+}
+
+class MessagesTab extends StatelessWidget {
+  const MessagesTab({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const PlaceholderPage(
+      title: 'Messages',
+      subtitle: 'Your conversations will appear here.',
+      icon: Icons.chat_bubble_outline,
+    );
+  }
+}
+
+class ProfileTab extends StatelessWidget {
+  const ProfileTab({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Profile',
+              style: TextStyle(
+                fontSize: 27,
+                fontWeight: FontWeight.bold,
+                color: clapText,
+              ),
+            ),
+            const SizedBox(height: 25),
+            const CircleAvatar(
+              radius: 36,
+              backgroundColor: Color(0xFFEDE5F0),
+              child: Icon(
+                Icons.person,
+                size: 40,
+                color: clapPurple,
+              ),
+            ),
+            const SizedBox(height: 17),
+            Text(
+              user?.displayName ?? 'CLAP Member',
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              user?.email ?? user?.phoneNumber ?? 'No contact information',
+              style: const TextStyle(color: clapMuted),
+            ),
+            const Spacer(),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  await FirebaseAuth.instance.signOut();
+                },
+                icon: const Icon(Icons.logout),
+                label: const Text('Sign out'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: clapPurple,
+                  padding: const EdgeInsets.all(15),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class PlaceholderPage extends StatelessWidget {
   final String title;
@@ -1269,29 +996,31 @@ class PlaceholderPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(25),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 55, color: clapPurple),
-            const SizedBox(height: 18),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 23,
-                fontWeight: FontWeight.bold,
-                color: clapText,
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(30),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 55, color: clapPurple),
+              const SizedBox(height: 18),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 23,
+                  fontWeight: FontWeight.bold,
+                  color: clapText,
+                ),
               ),
-            ),
-            const SizedBox(height: 9),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: clapMuted, fontSize: 14),
-            ),
-          ],
+              const SizedBox(height: 9),
+              Text(
+                subtitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: clapMuted),
+              ),
+            ],
+          ),
         ),
       ),
     );
