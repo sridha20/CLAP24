@@ -1,9 +1,14 @@
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'firebase_options.dart';
+import 'models/user_model.dart';
+import 'services/user_service.dart';
 
 const Color clapPurple = Color(0xFF704477);
 const Color clapBackground = Color(0xFFF8F8F9);
@@ -33,12 +38,39 @@ class EnglishDigitsFormatter extends TextInputFormatter {
   }
 }
 
+// Forces all email input to lowercase.
+class LowerCaseTextFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    return newValue.copyWith(
+      text: newValue.text.toLowerCase(),
+      selection: newValue.selection,
+    );
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  // Connect to local Firebase emulators during development only.
+  if (kDebugMode) {
+    await FirebaseAuth.instance.useAuthEmulator(
+      '127.0.0.1',
+      9099,
+    );
+
+    FirebaseFirestore.instance.useFirestoreEmulator(
+      '127.0.0.1',
+      8080,
+    );
+  }
 
   runApp(const ClapApp());
 }
@@ -83,11 +115,140 @@ class AuthGate extends StatelessWidget {
           );
         }
 
-        if (snapshot.hasData) {
-          return const ClapHomePage();
+        if (snapshot.hasError) {
+          return const Scaffold(
+            body: Center(
+              child: Text('Unable to check your login status.'),
+            ),
+          );
         }
 
-        return const AuthPage();
+        final user = snapshot.data;
+
+        if (user == null) {
+          return const AuthPage();
+        }
+
+        return AuthenticatedUserGate(
+          key: ValueKey(user.uid),
+          user: user,
+        );
+      },
+    );
+  }
+}
+
+// Checks Firestore and creates a profile only when one does not exist.
+class AuthenticatedUserGate extends StatefulWidget {
+  final User user;
+
+  const AuthenticatedUserGate({
+    super.key,
+    required this.user,
+  });
+
+  @override
+  State<AuthenticatedUserGate> createState() =>
+      _AuthenticatedUserGateState();
+}
+
+class _AuthenticatedUserGateState
+    extends State<AuthenticatedUserGate> {
+  late Future<void> profileFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    profileFuture = ensureUserProfile();
+  }
+
+  Future<void> ensureUserProfile() async {
+    final userService = UserService();
+
+    final existingProfile =
+        await userService.getUserProfile(widget.user.uid);
+
+    if (existingProfile != null) {
+      return;
+    }
+
+    final user = widget.user;
+
+    final userModel = UserModel(
+      uid: user.uid,
+      email: user.email ?? '',
+      phoneNumber: user.phoneNumber ?? '',
+      createdAt: DateTime.now(),
+      fullName: user.displayName ??
+          (user.email != null
+              ? user.email!.split('@').first
+              : 'CLAP Member'),
+    );
+
+    await userService.createUserProfile(userModel);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<void>(
+      future: profileFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            body: Center(
+              child: CircularProgressIndicator(color: clapPurple),
+            ),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.cloud_off_outlined,
+                      size: 48,
+                      color: clapPurple,
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Unable to create or load your profile.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Please check your connection and try again.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: clapMuted),
+                    ),
+                    const SizedBox(height: 18),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() {
+                          profileFuture = ensureUserProfile();
+                        });
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: clapPurple,
+                      ),
+                      child: const Text('Try again'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return const ClapHomePage();
       },
     );
   }
@@ -132,7 +293,7 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Future<void> authenticateWithEmail() async {
-    final email = emailController.text.trim();
+    final email = emailController.text.trim().toLowerCase();
     final password = passwordController.text;
 
     if (email.isEmpty || password.isEmpty) {
@@ -174,7 +335,7 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Future<void> resetPassword() async {
-    final email = emailController.text.trim();
+    final email = emailController.text.trim().toLowerCase();
 
     if (email.isEmpty) {
       showMessage('Enter your email address first.');
@@ -294,6 +455,9 @@ class _AuthPageState extends State<AuthPage> {
           textCapitalization: TextCapitalization.none,
           autocorrect: false,
           enableSuggestions: false,
+          inputFormatters: [
+            LowerCaseTextFormatter(),
+          ],
           decoration: fieldDecoration(
             'Email address',
             Icons.email_outlined,
@@ -1026,3 +1190,4 @@ class PlaceholderPage extends StatelessWidget {
     );
   }
 }
+
