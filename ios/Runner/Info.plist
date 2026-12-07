@@ -28,11 +28,14 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>app-1-82851565274-ios-a33bc01e85d4a0114c9fe3</string>
+				<string>com.googleusercontent.apps.82851565274-6tvde4mhu7ie4288cd1ssvom56kg5jp2</string>
 			</array>
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>GIDClientID</key>
+	<string>82851565274-6tvde4mhu7ie4288cd1ssvom56kg5jp2.apps.googleusercontent.com</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
