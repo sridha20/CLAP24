@@ -1,5 +1,5 @@
-
 import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../models/user_model.dart';
 
 class UserService {
@@ -31,26 +31,16 @@ class UserService {
     });
   }
 
-  // Retrieve private account and public profile data.
+  // Retrieve the signed-in user's private account and professional profile.
   Future<UserModel?> getUserProfile(String uid) async {
     final results = await Future.wait([
       _users.doc(uid).get(),
       _publicProfiles.doc(uid).get(),
     ]);
 
-    final privateDocument = results[0];
-    final publicDocument = results[1];
-
-    if (!privateDocument.exists || !publicDocument.exists) {
-      return null;
-    }
-
-    final privateData = privateDocument.data();
-    final publicData = publicDocument.data();
-
-    if (privateData == null || publicData == null) {
-      return null;
-    }
+    final privateData = results[0].data();
+    final publicData = results[1].data();
+    if (privateData == null || publicData == null) return null;
 
     return UserModel.fromMaps(
       uid: uid,
@@ -59,7 +49,10 @@ class UserService {
     );
   }
 
-  // Update private and public profile information.
+  // Save onboarding or edited professional details.
+  // Deliberately does not modify visibility/publishedAt: editing a published
+  // profile must not silently unpublish it. New profiles start private in
+  // createUserProfile().
   Future<void> updateUserProfile({
     required String uid,
     required String fullName,
@@ -70,17 +63,37 @@ class UserService {
     required List<String> skills,
     required String portfolioUrl,
     required String profileImageUrl,
+    int? age,
+    String country = '',
+    String region = '',
+    String city = '',
+    String primaryRole = '',
+    String experienceLevel = '',
+    String availability = '',
+    List<String> preferredProjectTypes = const [],
+    List<String> workArrangement = const [],
+    List<Map<String, dynamic>> portfolioLinks = const [],
+    List<Map<String, dynamic>> featuredProjects = const [],
+    bool onboardingCompleted = true,
+    int onboardingStep = 4,
   }) async {
     final batch = _firestore.batch();
 
-    batch.update(
+    batch.set(
       _users.doc(uid),
-      {'phoneNumber': phoneNumber},
+      {
+        'phoneNumber': phoneNumber,
+        'age': age,
+        'onboardingCompleted': onboardingCompleted,
+        'onboardingStep': onboardingStep,
+      },
+      SetOptions(merge: true),
     );
 
-    batch.update(
+    batch.set(
       _publicProfiles.doc(uid),
       {
+        'uid': uid,
         'fullName': fullName,
         'bio': bio,
         'creativeRoles': creativeRoles,
@@ -88,9 +101,35 @@ class UserService {
         'skills': skills,
         'portfolioUrl': portfolioUrl,
         'profileImageUrl': profileImageUrl,
+        'country': country,
+        'region': region,
+        'city': city,
+        'primaryRole': primaryRole,
+        'experienceLevel': experienceLevel,
+        'availability': availability,
+        'preferredProjectTypes': preferredProjectTypes,
+        'workArrangement': workArrangement,
+        'portfolioLinks': portfolioLinks,
+        'featuredProjects': featuredProjects,
       },
+      SetOptions(merge: true),
     );
 
     await batch.commit();
+  }
+
+  // Publishing is a separate, explicit user action.
+  Future<void> publishProfile(String uid) async {
+    await _publicProfiles.doc(uid).update({
+      'visibility': 'public',
+      'publishedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> unpublishProfile(String uid) async {
+    await _publicProfiles.doc(uid).update({
+      'visibility': 'private',
+      'publishedAt': null,
+    });
   }
 }

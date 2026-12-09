@@ -38,6 +38,9 @@ dependencies:
   firebase_auth: ^7.1.0
   google_sign_in: ^7.2.0
   cloud_firestore: ^7.2.0
+  image_picker: ^1.2.4
+  country_state_city: ^0.1.6
+  firebase_storage: ^14.1.0
 
 dev_dependencies:
   flutter_test:

@@ -1,9 +1,13 @@
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:country_state_city/country_state_city.dart' as csc;
 
 import 'firebase_options.dart';
 import 'models/user_model.dart';
@@ -37,15 +41,11 @@ class EnglishDigitsFormatter extends TextInputFormatter {
   ) {
     final converted = newValue.text.replaceAllMapped(
       RegExp(r'[\u0966-\u096F]'),
-      (match) => String.fromCharCode(
-        match.group(0)!.codeUnitAt(0) - 0x0966 + 0x0030,
-      ),
+      (match) =>
+          String.fromCharCode(match.group(0)!.codeUnitAt(0) - 0x0966 + 0x0030),
     );
 
-    return newValue.copyWith(
-      text: converted,
-      selection: newValue.selection,
-    );
+    return newValue.copyWith(text: converted, selection: newValue.selection);
   }
 }
 
@@ -123,10 +123,7 @@ class AuthGate extends StatelessWidget {
           return const EmailVerificationPage();
         }
 
-        return AuthenticatedUserGate(
-          key: ValueKey(user.uid),
-          user: user,
-        );
+        return AuthenticatedUserGate(key: ValueKey(user.uid), user: user);
       },
     );
   }
@@ -136,57 +133,59 @@ class AuthGate extends StatelessWidget {
 class AuthenticatedUserGate extends StatefulWidget {
   final User user;
 
-  const AuthenticatedUserGate({
-    super.key,
-    required this.user,
-  });
+  const AuthenticatedUserGate({super.key, required this.user});
 
   @override
-  State<AuthenticatedUserGate> createState() =>
-      _AuthenticatedUserGateState();
+  State<AuthenticatedUserGate> createState() => _AuthenticatedUserGateState();
 }
 
 class _AuthenticatedUserGateState extends State<AuthenticatedUserGate> {
-  late Future<void> profileFuture;
+  late Future<UserModel> profileFuture;
 
   @override
   void initState() {
     super.initState();
-    profileFuture = ensureUserProfile();
+    profileFuture = loadOrCreateUserProfile();
   }
 
-  Future<void> ensureUserProfile() async {
+  Future<UserModel> loadOrCreateUserProfile() async {
     final userService = UserService();
-    final existingProfile =
-        await userService.getUserProfile(widget.user.uid);
 
-    if (existingProfile != null) return;
+    var profile = await userService.getUserProfile(widget.user.uid);
 
-    final user = widget.user;
-    final userModel = UserModel(
-      uid: user.uid,
-      email: user.email ?? '',
-      phoneNumber: user.phoneNumber ?? '',
-      createdAt: DateTime.now(),
-      fullName: user.displayName ??
-          (user.email != null
-              ? user.email!.split('@').first
-              : 'CLAP Member'),
-    );
+    if (profile == null) {
+      final user = widget.user;
 
-    await userService.createUserProfile(userModel);
+      final userModel = UserModel(
+        uid: user.uid,
+        email: user.email ?? '',
+        phoneNumber: user.phoneNumber ?? '',
+        createdAt: DateTime.now(),
+        fullName:
+            user.displayName ??
+            (user.email != null ? user.email!.split('@').first : 'CLAP Member'),
+      );
+
+      await userService.createUserProfile(userModel);
+
+      profile = await userService.getUserProfile(widget.user.uid);
+    }
+
+    if (profile == null) {
+      throw Exception('Unable to load user profile.');
+    }
+
+    return profile;
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<void>(
+    return FutureBuilder<UserModel>(
       future: profileFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
-            body: Center(
-              child: CircularProgressIndicator(color: clapPurple),
-            ),
+            body: Center(child: CircularProgressIndicator(color: clapPurple)),
           );
         }
 
@@ -222,7 +221,7 @@ class _AuthenticatedUserGateState extends State<AuthenticatedUserGate> {
                     FilledButton(
                       onPressed: () {
                         setState(() {
-                          profileFuture = ensureUserProfile();
+                          profileFuture = loadOrCreateUserProfile();
                         });
                       },
                       style: FilledButton.styleFrom(
@@ -234,6 +233,19 @@ class _AuthenticatedUserGateState extends State<AuthenticatedUserGate> {
                 ),
               ),
             ),
+          );
+        }
+
+        final profile = snapshot.data!;
+
+        if (!profile.profileCompleted) {
+          return ProfileSetupPage(
+            profile: profile,
+            onCompleted: () {
+              setState(() {
+                profileFuture = loadOrCreateUserProfile();
+              });
+            },
           );
         }
 
@@ -764,7 +776,6 @@ class _AuthPageState extends State<AuthPage> {
   // ------------------------------------------------
   // REFERENCE-MATCH BUTTONS
   // ------------------------------------------------
-
 
   Widget primaryButton(String text, VoidCallback onPressed) {
     return SizedBox(
@@ -2036,3 +2047,2419 @@ class PlaceholderPage extends StatelessWidget {
   }
 }
 
+class ProfileSetupPage extends StatefulWidget {
+  final UserModel profile;
+  final VoidCallback onCompleted;
+
+  const ProfileSetupPage({
+    super.key,
+    required this.profile,
+    required this.onCompleted,
+  });
+
+  @override
+  State<ProfileSetupPage> createState() => _ProfileSetupPageState();
+}
+
+class _ProfileSetupPageState extends State<ProfileSetupPage> {
+  final _formKey = GlobalKey<FormState>();
+  int currentStep = 0;
+  bool loading = false;
+  bool _bioExpanded = false;
+
+  late final TextEditingController fullNameController;
+  late final TextEditingController bioController;
+  late final TextEditingController ageController;
+  late final TextEditingController countryController;
+  late final TextEditingController regionController;
+  late final TextEditingController cityController;
+  late final TextEditingController primaryRoleController;
+  late final TextEditingController primaryRoleCustomController;
+  late final TextEditingController experienceController;
+  late final TextEditingController lookingForController;
+  late final TextEditingController availabilityController;
+  late final TextEditingController projectTypesController;
+  late final TextEditingController workArrangementController;
+  late final TextEditingController portfolioController;
+  late final TextEditingController showreelController;
+  late final TextEditingController instagramController;
+  late final TextEditingController youtubeController;
+  late final TextEditingController linkedinController;
+  late final TextEditingController behanceController;
+  late final TextEditingController vimeoController;
+  final ImagePicker _imagePicker = ImagePicker();
+  String _profileImageUrl = '';
+  bool _uploadingPhoto = false;
+  final List<Map<String, String>> _featuredProjects = [];
+  final Set<String> selectedLookingFor = {};
+  final Set<String> selectedProjectTypes = {};
+  final Set<String> selectedWorkArrangement = {};
+
+  final Set<String> selectedAdditionalRoles = {};
+  final Set<String> selectedSkills = {};
+
+  List<csc.Country> _countries = [];
+  List<csc.State> _states = [];
+  List<csc.City> _cities = [];
+  csc.Country? _selectedCountry;
+  csc.State? _selectedRegion;
+  bool _locationDataLoading = false;
+
+  static const List<String> _roles = [
+    'Actor',
+    'Director',
+    'Cinematographer',
+    'Film Editor',
+    'Screenwriter',
+    'Producer',
+    'Photographer',
+    'Musician',
+    'Singer',
+    'Composer',
+    'VFX Artist',
+    'Animator',
+    'Production Designer',
+    'Art Director',
+    'Sound Designer',
+    'Dancer',
+    'Choreographer',
+    'Model',
+    'Makeup Artist',
+    'Stylist',
+    'Content Creator',
+    'Creative Director',
+    'Writer',
+    'Other',
+  ];
+
+  static const List<String> _opportunityOptions = [
+    'Film projects',
+    'Collaborations',
+    'Paid opportunities',
+    'Internships',
+    'Networking',
+    'Team members',
+    'Casting opportunities',
+    'Freelance work',
+  ];
+  static const List<String> _availabilityOptions = [
+    'Available now',
+    'Available soon',
+    'Currently working',
+    'Open to opportunities',
+  ];
+  static const List<String> _projectTypeOptions = [
+    'Short films',
+    'Feature films',
+    'Web series',
+    'Documentaries',
+    'Advertisements',
+    'Music videos',
+    'Photography projects',
+    'Theatre',
+    'Digital content',
+  ];
+  static const List<String> _workArrangementOptions = [
+    'On-site',
+    'Remote',
+    'Hybrid',
+    'Flexible',
+  ];
+
+  static const List<String> _experienceLevels = [
+    'Student',
+    'Beginner',
+    'Intermediate',
+    'Experienced',
+    'Professional',
+    'Expert',
+  ];
+
+  static const List<String> _skillOptions = [
+    'Video editing',
+    'Camera operation',
+    'Color grading',
+    'Scriptwriting',
+    'Storyboarding',
+    'Photography',
+    'Lighting',
+    'Sound mixing',
+    '3D modelling',
+    'Animation',
+    'Motion graphics',
+    'Visual effects',
+    'Direction',
+    'Acting',
+    'Cinematography',
+    'Production management',
+    'Set design',
+    'Makeup',
+    'Costume design',
+    'Music composition',
+    'Choreography',
+    'Content creation',
+    'Graphic design',
+    'Copywriting',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    fullNameController = TextEditingController(text: widget.profile.fullName);
+    bioController = TextEditingController(text: widget.profile.bio);
+    ageController = TextEditingController(
+      text: widget.profile.age?.toString() ?? '',
+    );
+    countryController = TextEditingController(text: widget.profile.country);
+    regionController = TextEditingController(text: widget.profile.region);
+    cityController = TextEditingController(text: widget.profile.city);
+    primaryRoleController = TextEditingController(
+      text: widget.profile.primaryRole == 'Other'
+          ? 'Other'
+          : widget.profile.primaryRole,
+    );
+    primaryRoleCustomController = TextEditingController();
+    experienceController = TextEditingController(
+      text: widget.profile.experienceLevel,
+    );
+    lookingForController = TextEditingController(
+      text: widget.profile.lookingFor.join(', '),
+    );
+    availabilityController = TextEditingController(
+      text: widget.profile.availability,
+    );
+    projectTypesController = TextEditingController(
+      text: widget.profile.preferredProjectTypes.join(', '),
+    );
+    workArrangementController = TextEditingController(
+      text: widget.profile.workArrangement.join(', '),
+    );
+    portfolioController = TextEditingController(
+      text: widget.profile.portfolioUrl,
+    );
+    showreelController = TextEditingController();
+    instagramController = TextEditingController();
+    youtubeController = TextEditingController();
+    linkedinController = TextEditingController();
+    behanceController = TextEditingController();
+    vimeoController = TextEditingController();
+    _profileImageUrl = widget.profile.profileImageUrl;
+    selectedLookingFor.addAll(widget.profile.lookingFor);
+    selectedProjectTypes.addAll(widget.profile.preferredProjectTypes);
+    selectedWorkArrangement.addAll(widget.profile.workArrangement);
+    _featuredProjects.addAll(
+      widget.profile.featuredProjects.map(
+        (project) =>
+            project.map((key, value) => MapEntry(key, value.toString())),
+      ),
+    );
+    for (final link in widget.profile.portfolioLinks) {
+      final platform = (link['platform'] ?? '').toString().toLowerCase();
+      final url = (link['url'] ?? '').toString();
+      switch (platform) {
+        case 'instagram':
+          instagramController.text = url;
+          break;
+        case 'youtube':
+          youtubeController.text = url;
+          break;
+        case 'linkedin':
+          linkedinController.text = url;
+          break;
+        case 'behance':
+          behanceController.text = url;
+          break;
+        case 'vimeo':
+          vimeoController.text = url;
+          break;
+        case 'showreel':
+          showreelController.text = url;
+          break;
+      }
+    }
+    selectedAdditionalRoles.addAll(widget.profile.creativeRoles);
+    selectedSkills.addAll(widget.profile.skills);
+    _loadLocationData();
+  }
+
+  Future<void> _loadLocationData() async {
+    setState(() => _locationDataLoading = true);
+    try {
+      final countries = await csc.getAllCountries();
+      if (!mounted) return;
+      _countries = countries;
+      final savedCountry = countries.where(
+        (country) =>
+            country.name.toLowerCase() ==
+            countryController.text.trim().toLowerCase(),
+      );
+      if (savedCountry.isNotEmpty) {
+        _selectedCountry = savedCountry.first;
+        final states = await csc.getStatesOfCountry(_selectedCountry!.isoCode);
+        if (!mounted) return;
+        _states = states;
+        final savedState = states.where(
+          (region) =>
+              region.name.toLowerCase() ==
+              regionController.text.trim().toLowerCase(),
+        );
+        if (savedState.isNotEmpty) {
+          _selectedRegion = savedState.first;
+          _cities = await csc.getStateCities(
+            _selectedCountry!.isoCode,
+            _selectedRegion!.isoCode,
+          );
+        } else {
+          _cities = await csc.getCountryCities(_selectedCountry!.isoCode);
+        }
+      }
+    } catch (_) {
+      // Manual location entry remains available if the location dataset fails.
+    } finally {
+      if (mounted) setState(() => _locationDataLoading = false);
+    }
+  }
+
+  Future<void> _selectCountry() async {
+    await _showLocationSelect(
+      title: 'Select country',
+      options: _countries.map((item) => item.name).toList(),
+      selected: countryController.text,
+      onSelected: (value) async {
+        final matches = _countries.where(
+          (item) => item.name.toLowerCase() == value.toLowerCase(),
+        );
+        setState(() {
+          countryController.text = value;
+          _selectedCountry = matches.isEmpty ? null : matches.first;
+          regionController.clear();
+          cityController.clear();
+          _selectedRegion = null;
+          _states = [];
+          _cities = [];
+          _locationDataLoading = _selectedCountry != null;
+        });
+        if (_selectedCountry != null) {
+          try {
+            final states = await csc.getStatesOfCountry(
+              _selectedCountry!.isoCode,
+            );
+            if (!mounted) return;
+            setState(() => _states = states);
+          } catch (_) {
+            // User can enter a state manually from the picker.
+          } finally {
+            if (mounted) setState(() => _locationDataLoading = false);
+          }
+        }
+      },
+    );
+  }
+
+  Future<void> _selectRegion() async {
+    if (countryController.text.trim().isEmpty) {
+      _showMessage('Select a country first.');
+      return;
+    }
+    await _showLocationSelect(
+      title: 'Select state / region',
+      options: _states.map((item) => item.name).toList(),
+      selected: regionController.text,
+      onSelected: (value) async {
+        final matches = _states.where(
+          (item) => item.name.toLowerCase() == value.toLowerCase(),
+        );
+        setState(() {
+          regionController.text = value;
+          _selectedRegion = matches.isEmpty ? null : matches.first;
+          cityController.clear();
+          _cities = [];
+          _locationDataLoading =
+              _selectedCountry != null && _selectedRegion != null;
+        });
+        if (_selectedCountry != null && _selectedRegion != null) {
+          try {
+            final cities = await csc.getStateCities(
+              _selectedCountry!.isoCode,
+              _selectedRegion!.isoCode,
+            );
+            if (!mounted) return;
+            setState(() => _cities = cities);
+          } catch (_) {
+            // User can enter a city manually from the picker.
+          } finally {
+            if (mounted) setState(() => _locationDataLoading = false);
+          }
+        }
+      },
+    );
+  }
+
+  Future<void> _selectCity() async {
+    if (countryController.text.trim().isEmpty) {
+      _showMessage('Select a country first.');
+      return;
+    }
+    if (regionController.text.trim().isEmpty) {
+      _showMessage('Select a state or region first.');
+      return;
+    }
+    if (_cities.isEmpty && _selectedCountry != null) {
+      try {
+        final cities = _selectedRegion != null
+            ? await csc.getStateCities(
+                _selectedCountry!.isoCode,
+                _selectedRegion!.isoCode,
+              )
+            : await csc.getCountryCities(_selectedCountry!.isoCode);
+        if (!mounted) return;
+        setState(() => _cities = cities);
+      } catch (_) {
+        // Manual entry remains available.
+      }
+    }
+    await _showLocationSelect(
+      title: 'Select city',
+      options: _cities.map((item) => item.name).toList(),
+      selected: cityController.text,
+      onSelected: (value) => setState(() => cityController.text = value),
+    );
+  }
+
+  Future<void> _showLocationSelect({
+    required String title,
+    required List<String> options,
+    required String selected,
+    required ValueChanged<String> onSelected,
+  }) async {
+    final customController = TextEditingController();
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        String query = '';
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final filtered = options
+                .where(
+                  (item) => item.toLowerCase().contains(query.toLowerCase()),
+                )
+                .toList();
+            return SafeArea(
+              child: Container(
+                height: MediaQuery.of(context).size.height * 0.78,
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(sheetContext),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
+                    TextField(
+                      decoration: InputDecoration(
+                        hintText: 'Search $title',
+                        prefixIcon: const Icon(Icons.search),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onChanged: (value) => setSheetState(() => query = value),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'No matches. Enter your location below.',
+                              ),
+                            )
+                          : ListView.builder(
+                              itemCount: filtered.length,
+                              itemBuilder: (_, index) {
+                                final option = filtered[index];
+                                return ListTile(
+                                  dense: true,
+                                  title: Text(option),
+                                  trailing: option == selected
+                                      ? const Icon(
+                                          Icons.check_circle,
+                                          color: clapPurple,
+                                        )
+                                      : null,
+                                  onTap: () =>
+                                      Navigator.pop(sheetContext, option),
+                                );
+                              },
+                            ),
+                    ),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Can’t find it? Enter manually',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: customController,
+                            decoration: const InputDecoration(
+                              hintText: 'Enter location',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () {
+                            final value = customController.text.trim();
+                            if (value.isNotEmpty) {
+                              Navigator.pop(sheetContext, value);
+                            }
+                          },
+                          icon: const Icon(
+                            Icons.check_circle,
+                            color: clapPurple,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    customController.dispose();
+    if (result != null && result.trim().isNotEmpty) onSelected(result.trim());
+  }
+
+  @override
+  void dispose() {
+    fullNameController.dispose();
+    bioController.dispose();
+    ageController.dispose();
+    countryController.dispose();
+    regionController.dispose();
+    cityController.dispose();
+    primaryRoleController.dispose();
+    primaryRoleCustomController.dispose();
+    experienceController.dispose();
+    lookingForController.dispose();
+    availabilityController.dispose();
+    projectTypesController.dispose();
+    workArrangementController.dispose();
+    portfolioController.dispose();
+    showreelController.dispose();
+    instagramController.dispose();
+    youtubeController.dispose();
+    linkedinController.dispose();
+    behanceController.dispose();
+    vimeoController.dispose();
+    super.dispose();
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _nextStep() {
+    if (currentStep == 0) {
+      if (fullNameController.text.trim().isEmpty) {
+        _showMessage('Please enter your full professional name.');
+        return;
+      }
+
+      if (countryController.text.trim().isEmpty) {
+        _showMessage('Please select your country.');
+        return;
+      }
+
+      if (regionController.text.trim().isEmpty) {
+        _showMessage('Please select your state or region.');
+        return;
+      }
+
+      if (cityController.text.trim().isEmpty) {
+        _showMessage('Please select your city.');
+        return;
+      }
+
+      if (bioController.text.trim().isEmpty) {
+        _showMessage('Please enter a short bio.');
+        return;
+      }
+    } else if (currentStep == 1) {
+      if (primaryRoleController.text.trim().isEmpty ||
+          (primaryRoleController.text == 'Other' &&
+              primaryRoleCustomController.text.trim().isEmpty)) {
+        _showMessage('Please choose your primary creative role.');
+        return;
+      }
+    } else if (currentStep == 2) {
+      if (selectedLookingFor.isEmpty) {
+        _showMessage('Select at least one thing you are looking for.');
+        return;
+      }
+    }
+
+    setState(() {
+      if (currentStep < 3) currentStep++;
+    });
+  }
+
+  List<Map<String, dynamic>> _buildPortfolioLinks() {
+    final links = <Map<String, dynamic>>[];
+    void add(String platform, TextEditingController controller) {
+      final url = controller.text.trim();
+      if (url.isNotEmpty) links.add({'platform': platform, 'url': url});
+    }
+
+    add('showreel', showreelController);
+    add('instagram', instagramController);
+    add('youtube', youtubeController);
+    add('linkedin', linkedinController);
+    add('behance', behanceController);
+    add('vimeo', vimeoController);
+    return links;
+  }
+
+  Future<void> _pickProfilePhoto() async {
+    try {
+      final image = await _imagePicker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+        maxWidth: 1400,
+      );
+      if (image == null || !mounted) return;
+      setState(() => _uploadingPhoto = true);
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) throw Exception('Please sign in again.');
+      final photoFile = File(image.path);
+      if (await photoFile.length() > 5 * 1024 * 1024) {
+        throw Exception('Choose an image smaller than 5 MB.');
+      }
+      final reference = FirebaseStorage.instance
+          .ref()
+          .child('profileImages')
+          .child(user.uid)
+          .child('profile.jpg');
+      await reference.putFile(
+        photoFile,
+        SettableMetadata(contentType: 'image/jpeg'),
+      );
+      final url = await reference.getDownloadURL();
+      if (!mounted) return;
+      setState(() => _profileImageUrl = url);
+    } catch (error) {
+      if (mounted) _showMessage('Could not upload photo: $error');
+    } finally {
+      if (mounted) setState(() => _uploadingPhoto = false);
+    }
+  }
+
+  Future<void> _addFeaturedProject() async {
+    final result = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (dialogContext) => const _FeaturedProjectDialog(),
+    );
+
+    if (!mounted || result == null) return;
+
+    setState(() {
+      _featuredProjects.add(result);
+    });
+  }
+
+  Widget _profilePhotoPicker() {
+    return Semantics(
+      button: true,
+      label: 'Add or change profile photo',
+      child: InkWell(
+        onTap: _uploadingPhoto ? null : _pickProfilePhoto,
+        customBorder: const CircleBorder(),
+        child: SizedBox(
+          width: 96,
+          height: 96,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _DashedCirclePainter(
+                    color: const Color(0xFF9A6AA0),
+                    strokeWidth: 1.5,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(5),
+                    child: ClipOval(
+                      child: _profileImageUrl.isNotEmpty
+                          ? Image.network(
+                              _profileImageUrl,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => _emptyProfilePhoto(),
+                            )
+                          : _emptyProfilePhoto(),
+                    ),
+                  ),
+                ),
+              ),
+              if (_uploadingPhoto)
+                const Positioned.fill(
+                  child: Center(
+                    child: CircularProgressIndicator(color: clapPurple),
+                  ),
+                ),
+              Positioned(
+                right: 2,
+                bottom: 5,
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: clapPurple,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: const Color(0xFFFFF7F7),
+                      width: 3,
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.camera_alt_outlined,
+                    color: Colors.white,
+                    size: 16,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _emptyProfilePhoto() {
+    return Container(
+      color: const Color(0xFFFFF9FC),
+      alignment: Alignment.center,
+      child: const Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.add_a_photo_outlined, color: Color(0xFF57145D), size: 30),
+          SizedBox(height: 5),
+          Text(
+            'Add profile photo',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Color(0xFF57145D),
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Text(
+            '(optional)',
+            style: TextStyle(color: Color(0xFF57145D), fontSize: 9),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _saveProfile() async {
+    if (fullNameController.text.trim().isEmpty ||
+        bioController.text.trim().isEmpty ||
+        countryController.text.trim().isEmpty ||
+        regionController.text.trim().isEmpty ||
+        cityController.text.trim().isEmpty ||
+        primaryRoleController.text.trim().isEmpty ||
+        (primaryRoleController.text == 'Other' &&
+            primaryRoleCustomController.text.trim().isEmpty) ||
+        selectedLookingFor.isEmpty) {
+      _showMessage(
+        'Please complete your name, bio, country, state, city and required fields.',
+      );
+      return;
+    }
+
+    final ageText = ageController.text.trim();
+    final age = ageText.isEmpty ? null : int.tryParse(ageText);
+    if (ageText.isNotEmpty && (age == null || age < 18 || age > 100)) {
+      _showMessage('Enter a valid age between 18 and 100.');
+      return;
+    }
+
+    setState(() => loading = true);
+    try {
+      final authUser = FirebaseAuth.instance.currentUser;
+      await UserService().updateUserProfile(
+        uid: widget.profile.uid,
+        fullName: fullNameController.text.trim(),
+        phoneNumber: authUser?.phoneNumber ?? widget.profile.phoneNumber,
+        bio: bioController.text.trim(),
+        creativeRoles: selectedAdditionalRoles.toList(),
+        lookingFor: selectedLookingFor.toList(),
+        skills: selectedSkills.toList(),
+        portfolioUrl: portfolioController.text.trim(),
+        profileImageUrl: _profileImageUrl,
+        age: age,
+        country: countryController.text.trim(),
+        region: regionController.text.trim(),
+        city: cityController.text.trim(),
+        primaryRole: primaryRoleController.text.trim() == 'Other'
+            ? primaryRoleCustomController.text.trim()
+            : primaryRoleController.text.trim(),
+        experienceLevel: experienceController.text.trim(),
+        availability: availabilityController.text.trim(),
+        preferredProjectTypes: selectedProjectTypes.toList(),
+        workArrangement: selectedWorkArrangement.toList(),
+        portfolioLinks: _buildPortfolioLinks(),
+        featuredProjects: _featuredProjects,
+        onboardingCompleted: true,
+        onboardingStep: 4,
+      );
+
+      if (!mounted) return;
+      _showMessage('Your profile has been saved privately.');
+      widget.onCompleted();
+    } catch (error) {
+      if (!mounted) return;
+      _showMessage('Unable to save profile: $error');
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Widget _expandableBioField() {
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(18),
+      borderSide: const BorderSide(color: Color(0xFFCDAFCF), width: 1.15),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 5),
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeInOut,
+        alignment: Alignment.topCenter,
+        child: SizedBox(
+          height: _bioExpanded ? 115 : 56,
+          child: TextFormField(
+            controller: bioController,
+            textCapitalization: TextCapitalization.sentences,
+            maxLines: _bioExpanded ? 3 : 1,
+            minLines: 1,
+            maxLength: 300,
+            onChanged: (value) {
+              setState(() {});
+            },
+            keyboardType: _bioExpanded
+                ? TextInputType.multiline
+                : TextInputType.text,
+            textAlignVertical: _bioExpanded
+                ? TextAlignVertical.top
+                : TextAlignVertical.center,
+            onTap: () {
+              if (!_bioExpanded) {
+                setState(() => _bioExpanded = true);
+              }
+            },
+            style: const TextStyle(
+              color: Color(0xFF393440),
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
+            ),
+            decoration: InputDecoration(
+              labelText: 'Short bio *',
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+              hintText: 'Tell the creative community about yourself',
+              prefixIcon: Icon(
+                Icons.edit_note_outlined,
+                color: const Color(0xFF75427B),
+                size: 25,
+              ),
+              suffixIcon: IconButton(
+                tooltip: _bioExpanded ? 'Collapse bio' : 'Expand bio',
+                onPressed: () {
+                  if (_bioExpanded) {
+                    FocusScope.of(context).unfocus();
+                  }
+                  setState(() => _bioExpanded = !_bioExpanded);
+                },
+                icon: Icon(
+                  _bioExpanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  color: const Color(0xFF75427B),
+                ),
+              ),
+              counterText: _bioExpanded
+                  ? '${bioController.text.length}/300'
+                  : '',
+              counterStyle: const TextStyle(
+                color: Color(0xFF89838F),
+                fontSize: 10,
+              ),
+              filled: true,
+              fillColor: Colors.white.withValues(alpha: 0.82),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+              labelStyle: const TextStyle(
+                color: Color(0xFF5A245F),
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+              floatingLabelStyle: const TextStyle(
+                color: Color(0xFF5A245F),
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+              hintStyle: const TextStyle(
+                color: Color(0xFF89838F),
+                fontSize: 13,
+              ),
+              border: border,
+              enabledBorder: border,
+              focusedBorder: border.copyWith(
+                borderSide: const BorderSide(color: clapPurple, width: 1.8),
+              ),
+              errorBorder: border.copyWith(
+                borderSide: const BorderSide(color: Colors.redAccent),
+              ),
+              focusedErrorBorder: border.copyWith(
+                borderSide: const BorderSide(
+                  color: Colors.redAccent,
+                  width: 1.5,
+                ),
+              ),
+            ),
+            validator: (value) {
+              if (value == null || value.trim().isEmpty) {
+                return 'Please enter a short bio';
+              }
+              return null;
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _textField({
+    required String label,
+    required TextEditingController controller,
+    String? hint,
+    int maxLines = 1,
+    TextInputType keyboardType = TextInputType.text,
+    bool requiredField = false,
+    bool compact = false,
+  }) {
+    final key = label.toLowerCase();
+    final IconData fieldIcon = key.contains('name')
+        ? Icons.person_outline
+        : key.contains('bio') || key.contains('description')
+        ? Icons.edit_note_outlined
+        : key.contains('age')
+        ? Icons.cake_outlined
+        : key.contains('email')
+        ? Icons.email_outlined
+        : key.contains('phone')
+        ? Icons.phone_outlined
+        : key.contains('instagram')
+        ? Icons.camera_alt_outlined
+        : key.contains('youtube') || key.contains('showreel')
+        ? Icons.play_circle_outline
+        : key.contains('linkedin')
+        ? Icons.work_outline
+        : key.contains('website') ||
+              key.contains('url') ||
+              key.contains('behance') ||
+              key.contains('vimeo')
+        ? Icons.link_outlined
+        : Icons.edit_outlined;
+
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(18),
+      borderSide: const BorderSide(color: Color(0xFFCDAFCF), width: 1.15),
+    );
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: compact ? 5 : 10),
+      child: TextFormField(
+        controller: controller,
+        maxLines: maxLines,
+        minLines: maxLines > 1 ? maxLines : 1,
+        keyboardType: keyboardType,
+        textAlignVertical: maxLines > 1
+            ? TextAlignVertical.top
+            : TextAlignVertical.center,
+        style: const TextStyle(
+          color: Color(0xFF393440),
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+        ),
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: hint,
+          prefixIcon: Padding(
+            padding: EdgeInsets.only(top: maxLines > 1 ? 5 : 0),
+            child: Icon(
+              fieldIcon,
+              color: const Color(0xFF75427B),
+              size: compact ? 22 : 25,
+            ),
+          ),
+          alignLabelWithHint: maxLines > 1,
+          filled: true,
+          fillColor: Colors.white.withValues(alpha: 0.82),
+          constraints: maxLines == 1
+              ? BoxConstraints(minHeight: compact ? 56 : 64)
+              : null,
+          contentPadding: maxLines > 1
+              ? EdgeInsets.fromLTRB(
+                  12,
+                  compact ? 10 : 18,
+                  16,
+                  compact ? 10 : 18,
+                )
+              : EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: compact ? 10 : 14,
+                ),
+
+          labelStyle: const TextStyle(
+            color: Color(0xFF5A245F),
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+          floatingLabelStyle: const TextStyle(
+            color: Color(0xFF5A245F),
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+          hintStyle: const TextStyle(color: Color(0xFF89838F), fontSize: 14),
+          border: border,
+          enabledBorder: border,
+          focusedBorder: border.copyWith(
+            borderSide: const BorderSide(color: clapPurple, width: 1.8),
+          ),
+          errorBorder: border.copyWith(
+            borderSide: const BorderSide(color: Colors.redAccent),
+          ),
+          focusedErrorBorder: border.copyWith(
+            borderSide: const BorderSide(color: Colors.redAccent, width: 1.5),
+          ),
+        ),
+        validator: requiredField
+            ? (value) => value == null || value.trim().isEmpty
+                  ? 'Please enter $label'
+                  : null
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _showSingleSelect({
+    required String title,
+    required List<String> options,
+    required String selected,
+    required ValueChanged<String> onSelected,
+  }) async {
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        String query = '';
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final filtered = options
+                .where(
+                  (item) => item.toLowerCase().contains(query.toLowerCase()),
+                )
+                .toList();
+            return SafeArea(
+              child: Container(
+                height: MediaQuery.of(context).size.height * 0.72,
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Close',
+                          onPressed: () => Navigator.pop(sheetContext),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
+                    TextField(
+                      autofocus: false,
+                      decoration: InputDecoration(
+                        hintText: 'Search $title',
+                        prefixIcon: const Icon(Icons.search),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onChanged: (value) => setSheetState(() => query = value),
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: filtered.length,
+                        itemBuilder: (_, index) {
+                          final option = filtered[index];
+                          return ListTile(
+                            dense: true,
+                            title: Text(option),
+                            trailing: option == selected
+                                ? const Icon(
+                                    Icons.check_circle,
+                                    color: clapPurple,
+                                  )
+                                : null,
+                            onTap: () => Navigator.pop(sheetContext, option),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    if (result != null) onSelected(result);
+  }
+
+  Future<void> _showMultiSelect({
+    required String title,
+    required List<String> options,
+    required Set<String> selected,
+    required ValueChanged<Set<String>> onChanged,
+  }) async {
+    final working = Set<String>.from(selected);
+    final customController = TextEditingController();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        String query = '';
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final filtered = options
+                .where(
+                  (item) => item.toLowerCase().contains(query.toLowerCase()),
+                )
+                .toList();
+            void addCustom() {
+              final value = customController.text.trim();
+              if (value.isNotEmpty) {
+                setSheetState(() => working.add(value));
+                customController.clear();
+              }
+            }
+
+            return SafeArea(
+              child: Container(
+                height: MediaQuery.of(context).size.height * 0.78,
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Close',
+                          onPressed: () => Navigator.pop(sheetContext),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
+                    TextField(
+                      decoration: InputDecoration(
+                        hintText: 'Search $title',
+                        prefixIcon: const Icon(Icons.search),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onChanged: (value) => setSheetState(() => query = value),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          if (working.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Wrap(
+                                spacing: 7,
+                                runSpacing: 6,
+                                children: working
+                                    .map(
+                                      (item) => InputChip(
+                                        label: Text(item),
+                                        selected: true,
+                                        onDeleted: () => setSheetState(
+                                          () => working.remove(item),
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                              ),
+                            ),
+                          ...filtered.map(
+                            (option) => CheckboxListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(option),
+                              value: working.contains(option),
+                              activeColor: clapPurple,
+                              onChanged: (checked) => setSheetState(() {
+                                checked == true
+                                    ? working.add(option)
+                                    : working.remove(option);
+                              }),
+                            ),
+                          ),
+                          const Divider(),
+                          const Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'Add your own',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: customController,
+                                  decoration: const InputDecoration(
+                                    hintText: 'Enter a custom option',
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: addCustom,
+                                icon: const Icon(
+                                  Icons.add_circle,
+                                  color: clapPurple,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: clapPurple,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () => Navigator.pop(sheetContext),
+                        child: Text('Done (${working.length} selected)'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    customController.dispose();
+    onChanged(working);
+  }
+
+  Widget _selectionField({
+    required String label,
+    required String value,
+    required String hint,
+    required VoidCallback onTap,
+    List<String> selectedItems = const [],
+    ValueChanged<String>? onRemove,
+    bool compact = false,
+  }) {
+    final hasItems = selectedItems.isNotEmpty;
+    final key = label.toLowerCase();
+    final isLocationField =
+        key.contains('country') ||
+        key.contains('state') ||
+        key.contains('region') ||
+        key.contains('city');
+    final IconData fieldIcon = key.contains('country')
+        ? Icons.language
+        : key.contains('state') || key.contains('region')
+        ? Icons.location_on_outlined
+        : key.contains('city')
+        ? Icons.location_city_outlined
+        : key.contains('role')
+        ? Icons.badge_outlined
+        : key.contains('skill')
+        ? Icons.auto_awesome_outlined
+        : key.contains('experience')
+        ? Icons.workspace_premium_outlined
+        : key.contains('availability')
+        ? Icons.calendar_month_outlined
+        : key.contains('project')
+        ? Icons.movie_outlined
+        : key.contains('work arrangement')
+        ? Icons.work_outline
+        : Icons.tune;
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(18),
+      borderSide: const BorderSide(color: Color(0xFFBFA7C2), width: 1.15),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: InputDecorator(
+          isEmpty: false,
+          decoration: InputDecoration(
+            labelText: label,
+            prefixIcon: Icon(
+              fieldIcon,
+              color: const Color(0xFF75427B),
+              size: 25,
+            ),
+            suffixIcon: Icon(
+              isLocationField && value.trim().isNotEmpty
+                  ? Icons.check_circle_rounded
+                  : Icons.keyboard_arrow_down_rounded,
+              color: const Color(0xFF75427B),
+              size: 23,
+            ),
+            filled: true,
+            fillColor: Colors.white.withValues(alpha: 0.82),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 14,
+            ),
+            constraints: BoxConstraints(minHeight: compact ? 56 : 64),
+            labelStyle: const TextStyle(
+              color: Color(0xFF5A245F),
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+            floatingLabelStyle: const TextStyle(
+              color: Color(0xFF5A245F),
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+            border: border,
+            enabledBorder: border,
+            focusedBorder: border.copyWith(
+              borderSide: const BorderSide(color: clapPurple, width: 1.8),
+            ),
+          ),
+          child: hasItems
+              ? SizedBox(
+                  height: 34,
+                  child: ClipRect(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      child: Row(
+                        children: selectedItems
+                            .map(
+                              (item) => Padding(
+                                padding: const EdgeInsets.only(right: 7),
+                                child: InputChip(
+                                  label: Text(
+                                    item,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                  ),
+                                  onDeleted: onRemove == null
+                                      ? null
+                                      : () => onRemove(item),
+                                  selected: true,
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  selectedColor: const Color(0xFFF0E5F1),
+                                  checkmarkColor: clapPurple,
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ),
+                  ),
+                )
+              : Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    value.isEmpty ? hint : value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: value.isEmpty
+                          ? const Color(0xFF89838F)
+                          : const Color(0xFF393440),
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _editorialAccent({required String eyebrow, required String title}) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 22),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFFF4EAF4), Color(0xFFFFF8F3)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE9DDEB)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: clapPurple,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(
+              Icons.movie_creation_outlined,
+              color: Colors.white,
+              size: 25,
+            ),
+          ),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  eyebrow.toUpperCase(),
+                  style: const TextStyle(
+                    color: clapPurple,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: clapText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Icon(Icons.auto_awesome, color: clapPurple, size: 20),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionHeading(String title, String helper) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16, bottom: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              color: clapText,
+              fontSize: 15,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            helper,
+            style: const TextStyle(
+              color: clapMuted,
+              fontSize: 12,
+              height: 1.35,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stepContent() {
+    switch (currentStep) {
+      case 0:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                final heroHeight = (width * 0.42).clamp(138.0, 158.0);
+                return SizedBox(
+                  height: heroHeight + 58,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned(
+                        top: 8,
+                        right: -18,
+                        width: width * 0.76,
+                        height: heroHeight,
+                        child: ShaderMask(
+                          blendMode: BlendMode.dstIn,
+                          shaderCallback: (bounds) => const LinearGradient(
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                            colors: [
+                              Colors.transparent,
+                              Color(0x44FFFFFF),
+                              Colors.white,
+                            ],
+                            stops: [0.0, 0.24, 0.55],
+                          ).createShader(bounds),
+                          child: Image.asset(
+                            'assets/images/onboarding_hero.png',
+                            fit: BoxFit.contain,
+                            alignment: Alignment.centerRight,
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        top: -10,
+                        width: width * 0.48,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Create Your',
+                              style: TextStyle(
+                                fontFamily: 'Georgia',
+                                fontSize: width < 370 ? 23 : 25,
+                                height: 1.0,
+                                fontStyle: FontStyle.italic,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF421044),
+                              ),
+                            ),
+                            Text(
+                              'Creative Identity',
+                              style: TextStyle(
+                                fontFamily: 'Georgia',
+                                fontSize: width < 370 ? 23 : 25,
+                                height: 1.0,
+                                fontStyle: FontStyle.italic,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF421044),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            const Text(
+                              'Where creative talent meets endless possibilities.',
+                              style: TextStyle(
+                                color: Color(0xFF66516D),
+                                fontSize: 12,
+                                height: 1.38,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Positioned(
+                        left: width * 0.05,
+                        bottom: 3,
+                        child: _profilePhotoPicker(),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 4),
+            _textField(
+              label: 'Full professional name *',
+              controller: fullNameController,
+              hint: 'Enter your professional name',
+              requiredField: true,
+              compact: true,
+            ),
+            _selectionField(
+              label: 'Country *',
+              value: countryController.text,
+              hint: _locationDataLoading
+                  ? 'Loading countries…'
+                  : 'Select your country',
+              onTap: _selectCountry,
+              compact: true,
+            ),
+            _selectionField(
+              label: 'State / Region *',
+              value: regionController.text,
+              hint: 'Select your state or region',
+              onTap: _selectRegion,
+              compact: true,
+            ),
+            _selectionField(
+              label: 'City *',
+              value: cityController.text,
+              hint: 'Select your city',
+              onTap: _selectCity,
+              compact: true,
+            ),
+            _expandableBioField(),
+
+            const Padding(
+              padding: EdgeInsets.only(top: 1, bottom: 8),
+              child: Text(
+                'Your contact details stay private. You decide when your professional profile becomes visible.',
+                style: TextStyle(color: clapMuted, fontSize: 11, height: 1.4),
+              ),
+            ),
+          ],
+        );
+      case 1:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _editorialAccent(
+              eyebrow: 'Step 02 · Creative identity',
+              title: 'Show the craft, disciplines and skills you bring to a project',
+            ),
+            const Text(
+              'Your creative identity',
+              style: TextStyle(
+                fontSize: 25,
+                fontWeight: FontWeight.w800,
+                color: clapText,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Choose your main discipline, add other roles and select the skills you bring to a project.',
+              style: TextStyle(color: clapMuted, height: 1.5),
+            ),
+            const SizedBox(height: 24),
+            _selectionField(
+              label: 'Primary creative role *',
+              value: primaryRoleController.text,
+              hint: 'Choose your primary role',
+              onTap: () => _showSingleSelect(
+                title: 'Primary creative role',
+                options: _roles,
+                selected: primaryRoleController.text,
+                onSelected: (value) => setState(() {
+                  primaryRoleController.text = value;
+                }),
+              ),
+            ),
+            if (primaryRoleController.text == 'Other')
+              _textField(
+                label: 'Enter your primary role *',
+                controller: primaryRoleCustomController,
+                hint: 'e.g. Stunt performer',
+              ),
+            _sectionHeading(
+              'Additional creative roles',
+              'Select all that apply. You can add your own.',
+            ),
+            _selectionField(
+              label: 'Add additional roles',
+              value: '',
+              selectedItems: selectedAdditionalRoles.toList(),
+              onRemove: (item) =>
+                  setState(() => selectedAdditionalRoles.remove(item)),
+              hint: 'Actor, Editor, Photographer and more',
+              onTap: () => _showMultiSelect(
+                title: 'Additional creative roles',
+                options: _roles.where((r) => r != 'Other').toList(),
+                selected: selectedAdditionalRoles,
+                onChanged: (values) => setState(() {
+                  selectedAdditionalRoles
+                    ..clear()
+                    ..addAll(values);
+                }),
+              ),
+            ),
+            _sectionHeading(
+              'Skills and specialisations',
+              'Examples: Video editing, lighting, scriptwriting, colour grading.',
+            ),
+            _selectionField(
+              label: 'Select skills',
+              value: '',
+              selectedItems: selectedSkills.toList(),
+              onRemove: (item) => setState(() => selectedSkills.remove(item)),
+              hint: 'Choose skills and specialisations',
+              onTap: () => _showMultiSelect(
+                title: 'Skills and specialisations',
+                options: _skillOptions,
+                selected: selectedSkills,
+                onChanged: (values) => setState(() {
+                  selectedSkills
+                    ..clear()
+                    ..addAll(values);
+                }),
+              ),
+            ),
+            _selectionField(
+              label: 'Experience level',
+              value: experienceController.text,
+              hint: 'Choose your experience level',
+              onTap: () => _showSingleSelect(
+                title: 'Experience level',
+                options: _experienceLevels,
+                selected: experienceController.text,
+                onSelected: (value) =>
+                    setState(() => experienceController.text = value),
+              ),
+            ),
+          ],
+        );
+      case 2:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _editorialAccent(
+              eyebrow: 'Step 03 · Aspirations',
+              title: 'Tell us what you want to create next',
+            ),
+            const Text(
+              'Your next opportunity',
+              style: TextStyle(
+                fontSize: 25,
+                fontWeight: FontWeight.w800,
+                color: clapText,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Choose the opportunities, productions and working styles that fit your ambitions.',
+              style: TextStyle(color: clapMuted, height: 1.5),
+            ),
+            const SizedBox(height: 20),
+            _sectionHeading(
+              'What are you looking for? *',
+              'Choose at least one. You can select multiple interests or add your own.',
+            ),
+            _selectionField(
+              label: 'Opportunity interests *',
+              value: '',
+              selectedItems: selectedLookingFor.toList(),
+              onRemove: (item) =>
+                  setState(() => selectedLookingFor.remove(item)),
+              hint: 'Film projects, collaborations, paid work…',
+              onTap: () => _showMultiSelect(
+                title: 'Opportunity interests',
+                options: _opportunityOptions,
+                selected: selectedLookingFor,
+                onChanged: (values) => setState(() {
+                  selectedLookingFor
+                    ..clear()
+                    ..addAll(values);
+                  lookingForController.text = values.join(', ');
+                }),
+              ),
+            ),
+            _sectionHeading(
+              'Availability',
+              'Let collaborators know when you are ready to work.',
+            ),
+            _selectionField(
+              label: 'Current availability',
+              value: availabilityController.text,
+              hint: 'Choose your availability',
+              onTap: () => _showSingleSelect(
+                title: 'Availability',
+                options: _availabilityOptions,
+                selected: availabilityController.text,
+                onSelected: (value) =>
+                    setState(() => availabilityController.text = value),
+              ),
+            ),
+            _sectionHeading(
+              'Preferred project types',
+              'Select the kinds of productions you would like to be part of.',
+            ),
+            _selectionField(
+              label: 'Project types',
+              value: '',
+              selectedItems: selectedProjectTypes.toList(),
+              onRemove: (item) =>
+                  setState(() => selectedProjectTypes.remove(item)),
+              hint: 'Short films, web series, documentaries…',
+              onTap: () => _showMultiSelect(
+                title: 'Preferred project types',
+                options: _projectTypeOptions,
+                selected: selectedProjectTypes,
+                onChanged: (values) => setState(() {
+                  selectedProjectTypes
+                    ..clear()
+                    ..addAll(values);
+                  projectTypesController.text = values.join(', ');
+                }),
+              ),
+            ),
+            _sectionHeading(
+              'Work arrangement',
+              'Choose every arrangement you are open to.',
+            ),
+            _selectionField(
+              label: 'Work arrangement',
+              value: '',
+              selectedItems: selectedWorkArrangement.toList(),
+              onRemove: (item) =>
+                  setState(() => selectedWorkArrangement.remove(item)),
+              hint: 'On-site, remote, hybrid…',
+              onTap: () => _showMultiSelect(
+                title: 'Work arrangement',
+                options: _workArrangementOptions,
+                selected: selectedWorkArrangement,
+                onChanged: (values) => setState(() {
+                  selectedWorkArrangement
+                    ..clear()
+                    ..addAll(values);
+                  workArrangementController.text = values.join(', ');
+                }),
+              ),
+            ),
+          ],
+        );
+      default:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _editorialAccent(
+              eyebrow: 'Step 04 · Portfolio',
+              title: 'Bring your best work into the spotlight',
+            ),
+            const Text(
+              'Your creative portfolio',
+              style: TextStyle(
+                fontSize: 25,
+                fontWeight: FontWeight.w800,
+                color: clapText,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Add links and featured projects that help collaborators understand your work. Everything here is optional.',
+              style: TextStyle(color: clapMuted, height: 1.5),
+            ),
+            const SizedBox(height: 22),
+            _textField(
+              label: 'Portfolio website',
+              controller: portfolioController,
+              hint: 'https://yourportfolio.com',
+              keyboardType: TextInputType.url,
+            ),
+            _sectionHeading(
+              'Showreel / demo reel',
+              'Add a link to your best work on YouTube, Vimeo or another platform.',
+            ),
+            _textField(
+              label: 'Showreel URL',
+              controller: showreelController,
+              hint: 'https://…',
+              keyboardType: TextInputType.url,
+            ),
+            _sectionHeading(
+              'Professional links',
+              'Add the platforms where people can discover your work.',
+            ),
+            _textField(
+              label: 'Instagram',
+              controller: instagramController,
+              hint: 'https://instagram.com/…',
+              keyboardType: TextInputType.url,
+            ),
+            _textField(
+              label: 'YouTube',
+              controller: youtubeController,
+              hint: 'https://youtube.com/…',
+              keyboardType: TextInputType.url,
+            ),
+            _textField(
+              label: 'LinkedIn',
+              controller: linkedinController,
+              hint: 'https://linkedin.com/in/…',
+              keyboardType: TextInputType.url,
+            ),
+            _textField(
+              label: 'Behance',
+              controller: behanceController,
+              hint: 'https://behance.net/…',
+              keyboardType: TextInputType.url,
+            ),
+            _textField(
+              label: 'Vimeo',
+              controller: vimeoController,
+              hint: 'https://vimeo.com/…',
+              keyboardType: TextInputType.url,
+            ),
+            _sectionHeading(
+              'Featured projects',
+              'Highlight selected projects and describe the role you played.',
+            ),
+            ..._featuredProjects.asMap().entries.map((entry) {
+              final project = entry.value;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFE7E1E9)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.movie_outlined,
+                      color: clapPurple,
+                      size: 25,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            project['title'] ?? 'Untitled project',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: clapText,
+                            ),
+                          ),
+                          if ((project['role'] ?? '').isNotEmpty)
+                            Text(
+                              project['role']!,
+                              style: const TextStyle(
+                                color: clapMuted,
+                                fontSize: 12,
+                              ),
+                            ),
+                          if ((project['category'] ?? '').isNotEmpty)
+                            Text(
+                              project['category']!,
+                              style: const TextStyle(
+                                color: clapMuted,
+                                fontSize: 11,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Remove project',
+                      onPressed: () =>
+                          setState(() => _featuredProjects.removeAt(entry.key)),
+                      icon: const Icon(Icons.delete_outline, color: clapMuted),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            OutlinedButton.icon(
+              onPressed: _addFeaturedProject,
+              icon: const Icon(Icons.add),
+              label: const Text('Add a featured project'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: clapPurple,
+                side: const BorderSide(color: clapPurple),
+                minimumSize: const Size.fromHeight(48),
+              ),
+            ),
+            const SizedBox(height: 22),
+            _sectionHeading(
+              'Profile preview',
+              'A private preview of how your professional identity is taking shape.',
+            ),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(17),
+                border: Border.all(color: const Color(0xFFE7E1E9)),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x0D24152B),
+                    blurRadius: 16,
+                    offset: Offset(0, 5),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 27,
+                        backgroundColor: const Color(0xFFEDE5F2),
+                        backgroundImage: _profileImageUrl.isNotEmpty
+                            ? NetworkImage(_profileImageUrl)
+                            : null,
+                        child: _profileImageUrl.isEmpty
+                            ? const Icon(
+                                Icons.person_outline,
+                                color: clapPurple,
+                              )
+                            : null,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              fullNameController.text.trim().isEmpty
+                                  ? 'Your professional name'
+                                  : fullNameController.text.trim(),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 16,
+                                color: clapText,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              primaryRoleController.text.isEmpty
+                                  ? 'Your primary creative role'
+                                  : primaryRoleController.text,
+                              style: const TextStyle(
+                                color: clapPurple,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              [
+                                cityController.text,
+                                countryController.text,
+                              ].where((e) => e.trim().isNotEmpty).join(', '),
+                              style: const TextStyle(
+                                color: clapMuted,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(
+                        Icons.lock_outline,
+                        color: clapPurple,
+                        size: 18,
+                      ),
+                    ],
+                  ),
+                  if (bioController.text.trim().isNotEmpty) ...[
+                    const SizedBox(height: 13),
+                    Text(
+                      bioController.text.trim(),
+                      style: const TextStyle(color: clapText, height: 1.4),
+                    ),
+                  ],
+                  if (selectedSkills.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: selectedSkills
+                          .take(5)
+                          .map(
+                            (skill) => Chip(
+                              label: Text(
+                                skill,
+                                style: const TextStyle(fontSize: 10),
+                              ),
+                              backgroundColor: const Color(0xFFF2EAF4),
+                              visualDensity: VisualDensity.compact,
+                              side: BorderSide.none,
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Text(
+                    '${_featuredProjects.length} featured project(s) · Saved privately',
+                    style: const TextStyle(
+                      color: clapMuted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            Container(
+              padding: const EdgeInsets.all(17),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFFF1E8F3), Color(0xFFFFF7F1)],
+                ),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFE7DCEB)),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.lock_outline, color: clapPurple, size: 22),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Your profile will be saved privately. You can review it and publish it later from your Profile page. Nothing becomes public automatically.',
+                      style: TextStyle(color: clapText, height: 1.45),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const stepNames = [
+      'Introduction',
+      'Creative identity',
+      'Aspirations',
+      'Portfolio',
+    ];
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFFFF7F7),
+      appBar: currentStep == 0
+          ? null
+          : AppBar(
+              automaticallyImplyLeading: false,
+              backgroundColor: const Color(0xFFFFF7F7),
+              elevation: 0,
+              title: Text(
+                stepNames[currentStep],
+                style: const TextStyle(
+                  color: clapText,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              actions: const [
+                Padding(
+                  padding: EdgeInsets.only(right: 16),
+                  child: Center(
+                    child: Text(
+                      'CLAP24',
+                      style: TextStyle(
+                        color: clapPurple,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 2,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+      body: SafeArea(
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.fromLTRB(
+              22,
+              12,
+              22,
+              MediaQuery.of(context).viewInsets.bottom + 12,
+            ),
+            children: [
+              if (currentStep == 0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Center(
+                    child: Image.asset(
+                      'assets/images/clap24_logo.png',
+                      height: 42,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ),
+              Text(
+                'STEP 0${currentStep + 1} OF 04',
+                style: const TextStyle(
+                  color: clapPurple,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.5,
+                ),
+              ),
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: LinearProgressIndicator(
+                  value: (currentStep + 1) / 4,
+                  minHeight: 6,
+                  backgroundColor: const Color(0xFFE8E3EB),
+                  color: clapPurple,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                stepNames[currentStep],
+                style: const TextStyle(color: clapMuted, fontSize: 13),
+              ),
+              const SizedBox(height: 10),
+              _stepContent(),
+              const SizedBox(height: 6),
+              if (currentStep > 0)
+                OutlinedButton(
+                  onPressed: loading
+                      ? null
+                      : () => setState(() => currentStep--),
+                  child: const Text('Back'),
+                ),
+              SizedBox(
+                height: 52,
+                child: FilledButton(
+                  onPressed: loading
+                      ? null
+                      : currentStep == 3
+                      ? _saveProfile
+                      : _nextStep,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: clapPurple,
+                    foregroundColor: Colors.white,
+                    overlayColor: Colors.white.withValues(alpha: 0.12),
+                    elevation: 1,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: loading
+                      ? const SizedBox(
+                          height: 22,
+                          width: 22,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : Text(
+                          currentStep == 3
+                              ? 'Save profile privately'
+                              : 'Continue',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                ),
+              ),
+              if (currentStep == 3)
+                TextButton(
+                  onPressed: loading ? null : _saveProfile,
+                  child: const Text(
+                    'Skip portfolio and save',
+                    style: TextStyle(color: clapPurple),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedCirclePainter extends CustomPainter {
+  const _DashedCirclePainter({required this.color, required this.strokeWidth});
+
+  final Color color;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (size.shortestSide - strokeWidth) / 2;
+    const dashCount = 42;
+    const sweep = (2 * 3.141592653589793) / dashCount;
+    for (var i = 0; i < dashCount; i++) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        i * sweep,
+        sweep * 0.58,
+        false,
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedCirclePainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
+}
+
+class _FeaturedProjectDialog extends StatefulWidget {
+  const _FeaturedProjectDialog();
+
+  @override
+  State<_FeaturedProjectDialog> createState() => _FeaturedProjectDialogState();
+}
+
+class _FeaturedProjectDialogState extends State<_FeaturedProjectDialog> {
+  final title = TextEditingController();
+  final category = TextEditingController();
+  final role = TextEditingController();
+  final link = TextEditingController();
+  final description = TextEditingController();
+  final cover = TextEditingController();
+
+  @override
+  void dispose() {
+    title.dispose();
+    category.dispose();
+    role.dispose();
+    link.dispose();
+    description.dispose();
+    cover.dispose();
+    super.dispose();
+  }
+
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    int maxLines = 1,
+    TextInputType keyboardType = TextInputType.text,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: TextField(
+        controller: controller,
+        maxLines: maxLines,
+        keyboardType: keyboardType,
+        decoration: InputDecoration(
+          labelText: label,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+    );
+  }
+
+  void _submit() {
+    if (title.text.trim().isEmpty) return;
+
+    Navigator.pop(context, {
+      'title': title.text.trim(),
+      'category': category.text.trim(),
+      'role': role.text.trim(),
+      'url': link.text.trim(),
+      'description': description.text.trim(),
+      'coverImageUrl': cover.text.trim(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add featured project'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _field(title, 'Project title *'),
+            _field(category, 'Category'),
+            _field(role, 'Your role in the project'),
+            _field(link, 'Project link', keyboardType: TextInputType.url),
+            _field(description, 'Short description', maxLines: 3),
+            _field(
+              cover,
+              'Cover image URL (optional)',
+              keyboardType: TextInputType.url,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Add project')),
+      ],
+    );
+  }
+}
