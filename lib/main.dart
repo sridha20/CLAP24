@@ -12,6 +12,7 @@ import 'package:country_state_city/country_state_city.dart' as csc;
 import 'firebase_options.dart';
 import 'models/user_model.dart';
 import 'services/user_service.dart';
+import 'pages_explore.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -249,7 +250,7 @@ class _AuthenticatedUserGateState extends State<AuthenticatedUserGate> {
           );
         }
 
-        return const ClapHomePage();
+        return ClapHomePage(profile: profile);
       },
     );
   }
@@ -1328,7 +1329,9 @@ class _AuthPageState extends State<AuthPage> {
 // --------------------------------------------------
 
 class ClapHomePage extends StatefulWidget {
-  const ClapHomePage({super.key});
+  final UserModel profile;
+
+const ClapHomePage({super.key, required this.profile});
 
   @override
   State<ClapHomePage> createState() => _ClapHomePageState();
@@ -1444,7 +1447,7 @@ class _ClapHomePageState extends State<ClapHomePage> {
       case 0:
         return _buildHomeFeed();
       case 1:
-        return const ExplorePage();
+        return ExplorePage(currentUser: widget.profile);
       case 2:
         return const PlaceholderPage(
           title: 'Create a post',
@@ -1592,189 +1595,6 @@ class _ClapHomePageState extends State<ClapHomePage> {
           ),
         ),
       ],
-    );
-  }
-}
-
-// --------------------------------------------------
-// EXPLORE PAGE
-// --------------------------------------------------
-
-class ExplorePage extends StatefulWidget {
-  const ExplorePage({super.key});
-
-  @override
-  State<ExplorePage> createState() => _ExplorePageState();
-}
-
-class _ExplorePageState extends State<ExplorePage> {
-  final TextEditingController searchController = TextEditingController();
-
-  String searchText = '';
-
-  final List<Map<String, dynamic>> exploreCategories = [
-    {'title': 'Projects', 'icon': Icons.movie_outlined},
-    {'title': 'People', 'icon': Icons.person_search_outlined},
-    {'title': 'Casting', 'icon': Icons.campaign_outlined},
-    {'title': 'Crew', 'icon': Icons.groups_outlined},
-    {'title': 'Internships', 'icon': Icons.school_outlined},
-    {'title': 'Collaborations', 'icon': Icons.handshake_outlined},
-  ];
-
-  @override
-  void dispose() {
-    searchController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final filteredCategories = exploreCategories.where((item) {
-      return item['title'].toString().toLowerCase().contains(
-        searchText.toLowerCase(),
-      );
-    }).toList();
-
-    return CustomScrollView(
-      slivers: [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 25, 20, 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Explore',
-                  style: TextStyle(
-                    fontSize: 27,
-                    fontWeight: FontWeight.bold,
-                    color: clapText,
-                  ),
-                ),
-                const SizedBox(height: 7),
-                const Text(
-                  'Discover people, projects and opportunities.',
-                  style: TextStyle(fontSize: 14, color: clapMuted),
-                ),
-                const SizedBox(height: 24),
-                TextField(
-                  controller: searchController,
-                  onChanged: (value) {
-                    setState(() => searchText = value);
-                  },
-                  decoration: InputDecoration(
-                    hintText: 'Search anything on CLAP...',
-                    hintStyle: const TextStyle(fontSize: 13, color: clapMuted),
-                    prefixIcon: const Icon(Icons.search, color: clapPurple),
-                    suffixIcon: searchText.isNotEmpty
-                        ? IconButton(
-                            onPressed: () {
-                              searchController.clear();
-                              setState(() => searchText = '');
-                            },
-                            icon: const Icon(Icons.close),
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: Colors.white,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 16),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(15),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 30),
-                const Text(
-                  'Discover categories',
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.bold,
-                    color: clapText,
-                  ),
-                ),
-                const SizedBox(height: 16),
-              ],
-            ),
-          ),
-        ),
-
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          sliver: SliverGrid(
-            delegate: SliverChildBuilderDelegate((context, index) {
-              final item = filteredCategories[index];
-
-              return ExploreCategoryCard(
-                title: item['title'],
-                icon: item['icon'],
-              );
-            }, childCount: filteredCategories.length),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 1.65,
-            ),
-          ),
-        ),
-
-        if (filteredCategories.isEmpty)
-          const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.all(25),
-              child: Center(
-                child: Text(
-                  'No matching categories found.',
-                  style: TextStyle(color: clapMuted),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-// --------------------------------------------------
-// EXPLORE CATEGORY CARD
-// --------------------------------------------------
-
-class ExploreCategoryCard extends StatelessWidget {
-  final String title;
-  final IconData icon;
-
-  const ExploreCategoryCard({
-    super.key,
-    required this.title,
-    required this.icon,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFEDEDEF)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, color: clapPurple, size: 25),
-          const SizedBox(height: 11),
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: clapText,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

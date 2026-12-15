@@ -15,6 +15,21 @@ class OpportunityModel {
   final DateTime createdAt;
   final DateTime updatedAt;
   final String status;
+  final String imageUrl;
+
+  // Additional opportunity details
+  final String directorName;
+  final String productionName;
+  final DateTime? projectStartDate;
+  final DateTime? projectEndDate;
+  final String experienceRequirement;
+  final String ageLimit;
+  final String genderRequirement;
+  final String additionalInformation;
+
+  // imageUrl remains the main cover image.
+  // galleryImageUrls stores additional photos.
+  final List<String> galleryImageUrls;
 
   OpportunityModel({
     required this.id,
@@ -30,9 +45,18 @@ class OpportunityModel {
     required this.createdAt,
     required this.updatedAt,
     this.status = 'open',
+    this.imageUrl = '',
+    this.directorName = '',
+    this.productionName = '',
+    this.projectStartDate,
+    this.projectEndDate,
+    this.experienceRequirement = '',
+    this.ageLimit = '',
+    this.genderRequirement = '',
+    this.additionalInformation = '',
+    this.galleryImageUrls = const [],
   });
 
-  // Convert opportunity information into Firestore data.
   Map<String, dynamic> toMap() {
     return {
       'id': id,
@@ -50,36 +74,64 @@ class OpportunityModel {
       'createdAt': Timestamp.fromDate(createdAt),
       'updatedAt': Timestamp.fromDate(updatedAt),
       'status': status,
+      'imageUrl': imageUrl,
+
+      // Additional details
+      'directorName': directorName,
+      'productionName': productionName,
+      'projectStartDate': projectStartDate != null
+          ? Timestamp.fromDate(projectStartDate!)
+          : null,
+      'projectEndDate': projectEndDate != null
+          ? Timestamp.fromDate(projectEndDate!)
+          : null,
+      'experienceRequirement': experienceRequirement,
+      'ageLimit': ageLimit,
+      'genderRequirement': genderRequirement,
+      'additionalInformation': additionalInformation,
+      'galleryImageUrls': galleryImageUrls,
     };
   }
 
-  // Create an opportunity from Firestore data.
-  factory OpportunityModel.fromMap(
-    Map<String, dynamic> map,
-  ) {
+  factory OpportunityModel.fromMap(Map<String, dynamic> map) {
+    DateTime? readDate(dynamic value) {
+      if (value is Timestamp) {
+        return value.toDate();
+      }
+      if (value is DateTime) {
+        return value;
+      }
+      return null;
+    }
+
     return OpportunityModel(
       id: map['id'] ?? '',
       createdBy: map['createdBy'] ?? '',
       title: map['title'] ?? '',
       description: map['description'] ?? '',
       opportunityType: map['opportunityType'] ?? '',
-      rolesRequired: List<String>.from(
-        map['rolesRequired'] ?? [],
-      ),
+      rolesRequired: List<String>.from(map['rolesRequired'] ?? []),
       location: map['location'] ?? '',
       isRemote: map['isRemote'] ?? false,
       compensation: map['compensation'] ?? '',
-      applicationDeadline:
-          map['applicationDeadline'] is Timestamp
-              ? (map['applicationDeadline'] as Timestamp).toDate()
-              : null,
-      createdAt: map['createdAt'] is Timestamp
-          ? (map['createdAt'] as Timestamp).toDate()
-          : DateTime.now(),
-      updatedAt: map['updatedAt'] is Timestamp
-          ? (map['updatedAt'] as Timestamp).toDate()
-          : DateTime.now(),
+      applicationDeadline: readDate(map['applicationDeadline']),
+      createdAt: readDate(map['createdAt']) ?? DateTime.now(),
+      updatedAt: readDate(map['updatedAt']) ?? DateTime.now(),
       status: map['status'] ?? 'open',
+      imageUrl: map['imageUrl'] ?? '',
+
+      // Additional details
+      directorName: map['directorName'] ?? '',
+      productionName: map['productionName'] ?? '',
+      projectStartDate: readDate(map['projectStartDate']),
+      projectEndDate: readDate(map['projectEndDate']),
+      experienceRequirement: map['experienceRequirement'] ?? '',
+      ageLimit: map['ageLimit'] ?? '',
+      genderRequirement: map['genderRequirement'] ?? '',
+      additionalInformation: map['additionalInformation'] ?? '',
+      galleryImageUrls: List<String>.from(
+        map['galleryImageUrls'] ?? [],
+      ),
     );
   }
 }

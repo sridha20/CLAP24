@@ -1,4 +1,3 @@
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/opportunity_model.dart';
 
@@ -26,6 +25,18 @@ class OpportunityService {
       createdAt: opportunity.createdAt,
       updatedAt: opportunity.updatedAt,
       status: opportunity.status,
+      imageUrl: opportunity.imageUrl,
+
+      // Additional opportunity details.
+      directorName: opportunity.directorName,
+      productionName: opportunity.productionName,
+      projectStartDate: opportunity.projectStartDate,
+      projectEndDate: opportunity.projectEndDate,
+      experienceRequirement: opportunity.experienceRequirement,
+      ageLimit: opportunity.ageLimit,
+      genderRequirement: opportunity.genderRequirement,
+      additionalInformation: opportunity.additionalInformation,
+      galleryImageUrls: opportunity.galleryImageUrls,
     );
 
     await document.set(newOpportunity.toMap());
@@ -81,6 +92,18 @@ class OpportunityService {
     required bool isRemote,
     required String compensation,
     required DateTime? applicationDeadline,
+    String imageUrl = '',
+
+    // Additional opportunity details.
+    String directorName = '',
+    String productionName = '',
+    DateTime? projectStartDate,
+    DateTime? projectEndDate,
+    String experienceRequirement = '',
+    String ageLimit = '',
+    String genderRequirement = '',
+    String additionalInformation = '',
+    List<String> galleryImageUrls = const [],
   }) async {
     await _opportunities.doc(id).update({
       'title': title,
@@ -93,6 +116,23 @@ class OpportunityService {
       'applicationDeadline': applicationDeadline != null
           ? Timestamp.fromDate(applicationDeadline)
           : null,
+      'imageUrl': imageUrl,
+
+      // Additional opportunity details.
+      'directorName': directorName,
+      'productionName': productionName,
+      'projectStartDate': projectStartDate != null
+          ? Timestamp.fromDate(projectStartDate)
+          : null,
+      'projectEndDate': projectEndDate != null
+          ? Timestamp.fromDate(projectEndDate)
+          : null,
+      'experienceRequirement': experienceRequirement,
+      'ageLimit': ageLimit,
+      'genderRequirement': genderRequirement,
+      'additionalInformation': additionalInformation,
+      'galleryImageUrls': galleryImageUrls,
+
       'updatedAt': FieldValue.serverTimestamp(),
     });
   }
@@ -105,4 +145,3 @@ class OpportunityService {
     });
   }
 }
-
