@@ -2098,12 +2098,10 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
   final Set<String> selectedAdditionalRoles = {};
   final Set<String> selectedSkills = {};
 
-  List<csc.Country> _countries = [];
   List<csc.State> _states = [];
   List<csc.City> _cities = [];
   csc.Country? _selectedCountry;
   csc.State? _selectedRegion;
-  bool _locationDataLoading = false;
 
   static const List<String> _roles = [
     'Actor',
@@ -2266,12 +2264,6 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
         case 'linkedin':
           linkedinController.text = url;
           break;
-        case 'behance':
-          behanceController.text = url;
-          break;
-        case 'vimeo':
-          vimeoController.text = url;
-          break;
         case 'showreel':
           showreelController.text = url;
           break;
@@ -2283,77 +2275,68 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
   }
 
   Future<void> _loadLocationData() async {
-    setState(() => _locationDataLoading = true);
     try {
       final countries = await csc.getAllCountries();
       if (!mounted) return;
-      _countries = countries;
-      final savedCountry = countries.where(
-        (country) =>
-            country.name.toLowerCase() ==
-            countryController.text.trim().toLowerCase(),
+
+      final indiaMatches = countries.where(
+        (country) => country.isoCode == 'IN',
       );
-      if (savedCountry.isNotEmpty) {
-        _selectedCountry = savedCountry.first;
-        final states = await csc.getStatesOfCountry(_selectedCountry!.isoCode);
-        if (!mounted) return;
-        _states = states;
-        final savedState = states.where(
-          (region) =>
-              region.name.toLowerCase() ==
-              regionController.text.trim().toLowerCase(),
-        );
-        if (savedState.isNotEmpty) {
-          _selectedRegion = savedState.first;
-          _cities = await csc.getStateCities(
-            _selectedCountry!.isoCode,
-            _selectedRegion!.isoCode,
-          );
-        } else {
-          _cities = await csc.getCountryCities(_selectedCountry!.isoCode);
-        }
+
+      if (indiaMatches.isEmpty) {
+        throw Exception('India not found in location dataset');
       }
-    } catch (_) {
-      // Manual location entry remains available if the location dataset fails.
-    } finally {
-      if (mounted) setState(() => _locationDataLoading = false);
+
+      final india = indiaMatches.first;
+      final states = await csc.getStatesOfCountry('IN');
+
+      if (!mounted) return;
+
+      final savedStateName = regionController.text.trim();
+      final savedCityName = cityController.text.trim();
+
+      final savedStates = states.where(
+        (state) => state.name.toLowerCase() == savedStateName.toLowerCase(),
+      );
+
+      setState(() {
+        _selectedCountry = india;
+        countryController.text = 'India';
+        _states = states;
+        _cities = [];
+        _selectedRegion = null;
+      });
+
+      if (savedStates.isNotEmpty) {
+        final selectedState = savedStates.first;
+        final cities = await csc.getStateCities('IN', selectedState.isoCode);
+
+        if (!mounted) return;
+
+        final validCity = cities.any(
+          (city) => city.name.toLowerCase() == savedCityName.toLowerCase(),
+        );
+
+        setState(() {
+          _selectedRegion = selectedState;
+          _cities = cities;
+
+          if (!validCity) {
+            cityController.clear();
+          }
+        });
+      } else {
+        regionController.clear();
+        cityController.clear();
+      }
+    } catch (e) {
+      debugPrint('Location loading failed: $e');
     }
   }
 
   Future<void> _selectCountry() async {
-    await _showLocationSelect(
-      title: 'Select country',
-      options: _countries.map((item) => item.name).toList(),
-      selected: countryController.text,
-      onSelected: (value) async {
-        final matches = _countries.where(
-          (item) => item.name.toLowerCase() == value.toLowerCase(),
-        );
-        setState(() {
-          countryController.text = value;
-          _selectedCountry = matches.isEmpty ? null : matches.first;
-          regionController.clear();
-          cityController.clear();
-          _selectedRegion = null;
-          _states = [];
-          _cities = [];
-          _locationDataLoading = _selectedCountry != null;
-        });
-        if (_selectedCountry != null) {
-          try {
-            final states = await csc.getStatesOfCountry(
-              _selectedCountry!.isoCode,
-            );
-            if (!mounted) return;
-            setState(() => _states = states);
-          } catch (_) {
-            // User can enter a state manually from the picker.
-          } finally {
-            if (mounted) setState(() => _locationDataLoading = false);
-          }
-        }
-      },
-    );
+    // Country is fixed to India.dart format lib/main.dart
+    countryController.text = 'India';
   }
 
   Future<void> _selectRegion() async {
@@ -2374,8 +2357,6 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
           _selectedRegion = matches.isEmpty ? null : matches.first;
           cityController.clear();
           _cities = [];
-          _locationDataLoading =
-              _selectedCountry != null && _selectedRegion != null;
         });
         if (_selectedCountry != null && _selectedRegion != null) {
           try {
@@ -2387,8 +2368,6 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
             setState(() => _cities = cities);
           } catch (_) {
             // User can enter a city manually from the picker.
-          } finally {
-            if (mounted) setState(() => _locationDataLoading = false);
           }
         }
       },
@@ -2432,7 +2411,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
     required String selected,
     required ValueChanged<String> onSelected,
   }) async {
-    final customController = TextEditingController();
+    String customValue = '';
     final result = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -2495,17 +2474,20 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
                               itemCount: filtered.length,
                               itemBuilder: (_, index) {
                                 final option = filtered[index];
-                                return ListTile(
-                                  dense: true,
-                                  title: Text(option),
-                                  trailing: option == selected
-                                      ? const Icon(
-                                          Icons.check_circle,
-                                          color: clapPurple,
-                                        )
-                                      : null,
-                                  onTap: () =>
-                                      Navigator.pop(sheetContext, option),
+                                return Material(
+                                  color: Colors.transparent,
+                                  child: ListTile(
+                                    dense: true,
+                                    title: Text(option),
+                                    trailing: option == selected
+                                        ? const Icon(
+                                            Icons.check_circle,
+                                            color: clapPurple,
+                                          )
+                                        : null,
+                                    onTap: () =>
+                                        Navigator.pop(sheetContext, option),
+                                  ),
                                 );
                               },
                             ),
@@ -2522,16 +2504,16 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
                       children: [
                         Expanded(
                           child: TextField(
-                            controller: customController,
                             decoration: const InputDecoration(
                               hintText: 'Enter location',
                               border: OutlineInputBorder(),
                             ),
+                            onChanged: (value) => customValue = value,
                           ),
                         ),
                         IconButton(
                           onPressed: () {
-                            final value = customController.text.trim();
+                            final value = customValue.trim();
                             if (value.isNotEmpty) {
                               Navigator.pop(sheetContext, value);
                             }
@@ -2551,8 +2533,9 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
         );
       },
     );
-    customController.dispose();
-    if (result != null && result.trim().isNotEmpty) onSelected(result.trim());
+    if (mounted && result != null && result.trim().isNotEmpty) {
+      onSelected(result.trim());
+    }
   }
 
   @override
@@ -2618,9 +2601,29 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
         _showMessage('Please choose your primary creative role.');
         return;
       }
+
+      if (experienceController.text.trim().isEmpty) {
+        _showMessage('Please select your experience level.');
+        return;
+      }
     } else if (currentStep == 2) {
       if (selectedLookingFor.isEmpty) {
         _showMessage('Select at least one thing you are looking for.');
+        return;
+      }
+
+      if (availabilityController.text.trim().isEmpty) {
+        _showMessage('Please select your availability.');
+        return;
+      }
+
+      if (selectedProjectTypes.isEmpty) {
+        _showMessage('Please select at least one preferred project type.');
+        return;
+      }
+
+      if (selectedWorkArrangement.isEmpty) {
+        _showMessage('Please select at least one work arrangement.');
         return;
       }
     }
@@ -2641,8 +2644,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
     add('instagram', instagramController);
     add('youtube', youtubeController);
     add('linkedin', linkedinController);
-    add('behance', behanceController);
-    add('vimeo', vimeoController);
+
     return links;
   }
 
@@ -2802,7 +2804,53 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
       );
       return;
     }
+    if (experienceController.text.trim().isEmpty) {
+      _showMessage('Please select your experience level.');
+      return;
+    }
 
+    if (availabilityController.text.trim().isEmpty) {
+      _showMessage('Please select your availability.');
+      return;
+    }
+
+    if (selectedProjectTypes.isEmpty) {
+      _showMessage('Please select at least one preferred project type.');
+      return;
+    }
+
+    if (selectedWorkArrangement.isEmpty) {
+      _showMessage('Please select at least one work arrangement.');
+      return;
+    }
+
+    final portfolioUrls = <String, TextEditingController>{
+      'Portfolio website': portfolioController,
+      'Showreel URL': showreelController,
+      'Instagram': instagramController,
+      'YouTube': youtubeController,
+      'LinkedIn': linkedinController,
+    };
+
+    for (final entry in portfolioUrls.entries) {
+      final value = entry.value.text.trim();
+
+      if (value.isEmpty) continue;
+
+      final uri = Uri.tryParse(value);
+      final isValid =
+          uri != null &&
+          (uri.scheme == 'https' || uri.scheme == 'http') &&
+          uri.host.contains('.') &&
+          !value.contains(RegExp(r'\s'));
+
+      if (!isValid) {
+        _showMessage(
+          'Please enter a valid URL for ${entry.key}, starting with https:// or http://.',
+        );
+        return;
+      }
+    }
     final ageText = ageController.text.trim();
     final age = ageText.isEmpty ? null : int.tryParse(ageText);
     if (ageText.isNotEmpty && (age == null || age < 18 || age > 100)) {
@@ -2994,10 +3042,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
         ? Icons.play_circle_outline
         : key.contains('linkedin')
         ? Icons.work_outline
-        : key.contains('website') ||
-              key.contains('url') ||
-              key.contains('behance') ||
-              key.contains('vimeo')
+        : key.contains('website') || key.contains('url')
         ? Icons.link_outlined
         : Icons.edit_outlined;
 
@@ -3146,16 +3191,19 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
                         itemCount: filtered.length,
                         itemBuilder: (_, index) {
                           final option = filtered[index];
-                          return ListTile(
-                            dense: true,
-                            title: Text(option),
-                            trailing: option == selected
-                                ? const Icon(
-                                    Icons.check_circle,
-                                    color: clapPurple,
-                                  )
-                                : null,
-                            onTap: () => Navigator.pop(sheetContext, option),
+                          return Material(
+                            color: Colors.transparent,
+                            child: ListTile(
+                              dense: true,
+                              title: Text(option),
+                              trailing: option == selected
+                                  ? const Icon(
+                                      Icons.check_circle,
+                                      color: clapPurple,
+                                    )
+                                  : null,
+                              onTap: () => Navigator.pop(sheetContext, option),
+                            ),
                           );
                         },
                       ),
@@ -3176,157 +3224,170 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
     required List<String> options,
     required Set<String> selected,
     required ValueChanged<Set<String>> onChanged,
+    bool allowCustom = true,
   }) async {
     final working = Set<String>.from(selected);
     final customController = TextEditingController();
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) {
-        String query = '';
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final filtered = options
-                .where(
-                  (item) => item.toLowerCase().contains(query.toLowerCase()),
-                )
-                .toList();
-            void addCustom() {
-              final value = customController.text.trim();
-              if (value.isNotEmpty) {
-                setSheetState(() => working.add(value));
-                customController.clear();
-              }
-            }
 
-            return SafeArea(
-              child: Container(
-                height: MediaQuery.of(context).size.height * 0.78,
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                ),
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            title,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Close',
-                          onPressed: () => Navigator.pop(sheetContext),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ],
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (sheetContext) {
+          String query = '';
+
+          return StatefulBuilder(
+            builder: (context, setSheetState) {
+              final filtered = options
+                  .where(
+                    (item) => item.toLowerCase().contains(query.toLowerCase()),
+                  )
+                  .toList();
+
+              void addCustom() {
+                final value = customController.text.trim();
+                if (value.isNotEmpty) {
+                  setSheetState(() => working.add(value));
+                  customController.clear();
+                }
+              }
+
+              return SafeArea(
+                child: Container(
+                  height: MediaQuery.of(context).size.height * 0.78,
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(24),
                     ),
-                    TextField(
-                      decoration: InputDecoration(
-                        hintText: 'Search $title',
-                        prefixIcon: const Icon(Icons.search),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      onChanged: (value) => setSheetState(() => query = value),
-                    ),
-                    const SizedBox(height: 8),
-                    Expanded(
-                      child: ListView(
+                  ),
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+                  child: Column(
+                    children: [
+                      Row(
                         children: [
-                          if (working.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Wrap(
-                                spacing: 7,
-                                runSpacing: 6,
-                                children: working
-                                    .map(
-                                      (item) => InputChip(
-                                        label: Text(item),
-                                        selected: true,
-                                        onDeleted: () => setSheetState(
-                                          () => working.remove(item),
-                                        ),
-                                      ),
-                                    )
-                                    .toList(),
-                              ),
-                            ),
-                          ...filtered.map(
-                            (option) => CheckboxListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(option),
-                              value: working.contains(option),
-                              activeColor: clapPurple,
-                              onChanged: (checked) => setSheetState(() {
-                                checked == true
-                                    ? working.add(option)
-                                    : working.remove(option);
-                              }),
-                            ),
-                          ),
-                          const Divider(),
-                          const Align(
-                            alignment: Alignment.centerLeft,
+                          Expanded(
                             child: Text(
-                              'Add your own',
-                              style: TextStyle(fontWeight: FontWeight.w600),
+                              title,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: customController,
-                                  decoration: const InputDecoration(
-                                    hintText: 'Enter a custom option',
-                                    border: OutlineInputBorder(),
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                onPressed: addCustom,
-                                icon: const Icon(
-                                  Icons.add_circle,
-                                  color: clapPurple,
-                                ),
-                              ),
-                            ],
+                          IconButton(
+                            tooltip: 'Close',
+                            onPressed: () => Navigator.pop(sheetContext),
+                            icon: const Icon(Icons.close),
                           ),
                         ],
                       ),
-                    ),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: clapPurple,
-                          foregroundColor: Colors.white,
+                      TextField(
+                        decoration: InputDecoration(
+                          hintText: 'Search $title',
+                          prefixIcon: const Icon(Icons.search),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
                         ),
-                        onPressed: () => Navigator.pop(sheetContext),
-                        child: Text('Done (${working.length} selected)'),
+                        onChanged: (value) =>
+                            setSheetState(() => query = value),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 8),
+                      Expanded(
+                        child: ListView(
+                          children: [
+                            if (working.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Wrap(
+                                  spacing: 7,
+                                  runSpacing: 6,
+                                  children: working
+                                      .map(
+                                        (item) => InputChip(
+                                          label: Text(item),
+                                          selected: true,
+                                          onDeleted: () => setSheetState(
+                                            () => working.remove(item),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
+                            ...filtered.map(
+                              (option) => CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(option),
+                                value: working.contains(option),
+                                activeColor: clapPurple,
+                                onChanged: (checked) => setSheetState(() {
+                                  checked == true
+                                      ? working.add(option)
+                                      : working.remove(option);
+                                }),
+                              ),
+                            ),
+                            if (allowCustom) ...[
+                              const Divider(),
+                              const Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  'Add your own',
+                                  style: TextStyle(fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: customController,
+                                      decoration: const InputDecoration(
+                                        hintText: 'Enter a custom option',
+                                        border: OutlineInputBorder(),
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: addCustom,
+                                    icon: const Icon(
+                                      Icons.add_circle,
+                                      color: clapPurple,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: clapPurple,
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: () => Navigator.pop(sheetContext),
+                          child: Text('Done (${working.length} selected)'),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
-        );
-      },
-    );
-    customController.dispose();
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      customController.dispose();
+    }
+
     onChanged(working);
   }
 
@@ -3371,7 +3432,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
     );
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: compact ? 4 : 10),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
         onTap: onTap,
@@ -3393,11 +3454,11 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
             ),
             filled: true,
             fillColor: Colors.white.withValues(alpha: 0.82),
-            contentPadding: const EdgeInsets.symmetric(
+            contentPadding: EdgeInsets.symmetric(
               horizontal: 12,
-              vertical: 14,
+              vertical: compact ? 7 : 14,
             ),
-            constraints: BoxConstraints(minHeight: compact ? 56 : 64),
+            constraints: BoxConstraints(minHeight: compact ? 49 : 64),
             labelStyle: const TextStyle(
               color: Color(0xFF5A245F),
               fontSize: 14,
@@ -3468,10 +3529,14 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
     );
   }
 
-  Widget _editorialAccent({required String eyebrow, required String title}) {
+  Widget _editorialAccent({
+    required String eyebrow,
+    required String title,
+    bool compact = false,
+  }) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 22),
-      padding: const EdgeInsets.all(16),
+      margin: EdgeInsets.only(bottom: compact ? 10 : 22),
+      padding: EdgeInsets.all(compact ? 10 : 16),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [Color(0xFFF4EAF4), Color(0xFFFFF8F3)],
@@ -3484,8 +3549,8 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
       child: Row(
         children: [
           Container(
-            width: 48,
-            height: 48,
+            width: compact ? 40 : 48,
+            height: compact ? 40 : 48,
             decoration: BoxDecoration(
               color: clapPurple,
               borderRadius: BorderRadius.circular(13),
@@ -3528,9 +3593,9 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
     );
   }
 
-  Widget _sectionHeading(String title, String helper) {
+  Widget _sectionHeading(String title, String helper, {bool compact = false}) {
     return Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 20),
+      padding: EdgeInsets.only(top: compact ? 7 : 16, bottom: compact ? 8 : 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3542,13 +3607,13 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
               fontSize: 15,
             ),
           ),
-          const SizedBox(height: 5),
+          SizedBox(height: compact ? 2 : 5),
           Text(
             helper,
-            style: const TextStyle(
+            style: TextStyle(
               color: clapMuted,
-              fontSize: 12,
-              height: 1.35,
+              fontSize: compact ? 11 : 12,
+              height: 1.25,
             ),
           ),
         ],
@@ -3656,10 +3721,8 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
             ),
             _selectionField(
               label: 'Country *',
-              value: countryController.text,
-              hint: _locationDataLoading
-                  ? 'Loading countries…'
-                  : 'Select your country',
+              value: 'India',
+              hint: 'India',
               onTap: _selectCountry,
               compact: true,
             ),
@@ -3699,21 +3762,22 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
             const Text(
               'Your creative identity',
               style: TextStyle(
-                fontSize: 25,
+                fontSize: 20,
                 fontWeight: FontWeight.w800,
                 color: clapText,
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
             const Text(
               'Choose your main discipline, add other roles and select the skills you bring to a project.',
-              style: TextStyle(color: clapMuted, height: 1.5),
+              style: TextStyle(color: clapMuted, height: 1.2),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
             _selectionField(
               label: 'Primary creative role *',
               value: primaryRoleController.text,
               hint: 'Choose your primary role',
+
               onTap: () => _showSingleSelect(
                 title: 'Primary creative role',
                 options: _roles,
@@ -3731,7 +3795,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
               ),
             _sectionHeading(
               'Additional creative roles',
-              'Select all that apply. You can add your own.',
+              'Select all that apply.',
             ),
             _selectionField(
               label: 'Add additional roles',
@@ -3740,6 +3804,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
               onRemove: (item) =>
                   setState(() => selectedAdditionalRoles.remove(item)),
               hint: 'Actor, Editor, Photographer and more',
+
               onTap: () => _showMultiSelect(
                 title: 'Additional creative roles',
                 options: _roles.where((r) => r != 'Other').toList(),
@@ -3761,6 +3826,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
               selectedItems: selectedSkills.toList(),
               onRemove: (item) => setState(() => selectedSkills.remove(item)),
               hint: 'Choose skills and specialisations',
+
               onTap: () => _showMultiSelect(
                 title: 'Skills and specialisations',
                 options: _skillOptions,
@@ -3773,9 +3839,10 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
               ),
             ),
             _selectionField(
-              label: 'Experience level',
+              label: 'Experience level *',
               value: experienceController.text,
               hint: 'Choose your experience level',
+
               onTap: () => _showSingleSelect(
                 title: 'Experience level',
                 options: _experienceLevels,
@@ -3809,8 +3876,8 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
             ),
             const SizedBox(height: 20),
             _sectionHeading(
-              'What are you looking for? *',
-              'Choose at least one. You can select multiple interests or add your own.',
+              'What are you looking for? ',
+              'Choose at least one. You can select multiple interests.',
             ),
             _selectionField(
               label: 'Opportunity interests *',
@@ -3836,7 +3903,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
               'Let collaborators know when you are ready to work.',
             ),
             _selectionField(
-              label: 'Current availability',
+              label: 'Current availability *',
               value: availabilityController.text,
               hint: 'Choose your availability',
               onTap: () => _showSingleSelect(
@@ -3852,7 +3919,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
               'Select the kinds of productions you would like to be part of.',
             ),
             _selectionField(
-              label: 'Project types',
+              label: 'Project types *',
               value: '',
               selectedItems: selectedProjectTypes.toList(),
               onRemove: (item) =>
@@ -3875,7 +3942,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
               'Choose every arrangement you are open to.',
             ),
             _selectionField(
-              label: 'Work arrangement',
+              label: 'Work arrangement *',
               value: '',
               selectedItems: selectedWorkArrangement.toList(),
               onRemove: (item) =>
@@ -3883,6 +3950,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
               hint: 'On-site, remote, hybrid…',
               onTap: () => _showMultiSelect(
                 title: 'Work arrangement',
+                allowCustom: false,
                 options: _workArrangementOptions,
                 selected: selectedWorkArrangement,
                 onChanged: (values) => setState(() {
@@ -3925,7 +3993,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
             ),
             _sectionHeading(
               'Showreel / demo reel',
-              'Add a link to your best work on YouTube, Vimeo or another platform.',
+              'Add a link to your best work on YouTube or another video platform.',
             ),
             _textField(
               label: 'Showreel URL',
@@ -3955,18 +4023,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
               hint: 'https://linkedin.com/in/…',
               keyboardType: TextInputType.url,
             ),
-            _textField(
-              label: 'Behance',
-              controller: behanceController,
-              hint: 'https://behance.net/…',
-              keyboardType: TextInputType.url,
-            ),
-            _textField(
-              label: 'Vimeo',
-              controller: vimeoController,
-              hint: 'https://vimeo.com/…',
-              keyboardType: TextInputType.url,
-            ),
+
             _sectionHeading(
               'Featured projects',
               'Highlight selected projects and describe the role you played.',
@@ -4231,108 +4288,121 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
                 ),
               ],
             ),
+
       body: SafeArea(
         child: Form(
           key: _formKey,
-          child: ListView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: EdgeInsets.fromLTRB(
-              22,
-              12,
-              22,
-              MediaQuery.of(context).viewInsets.bottom + 12,
-            ),
+          child: Column(
             children: [
-              if (currentStep == 0)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Center(
-                    child: Image.asset(
-                      'assets/images/clap24_logo.png',
-                      height: 42,
-                      fit: BoxFit.contain,
-                    ),
-                  ),
-                ),
-              Text(
-                'STEP 0${currentStep + 1} OF 04',
-                style: const TextStyle(
-                  color: clapPurple,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.5,
-                ),
-              ),
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: LinearProgressIndicator(
-                  value: (currentStep + 1) / 4,
-                  minHeight: 6,
-                  backgroundColor: const Color(0xFFE8E3EB),
-                  color: clapPurple,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                stepNames[currentStep],
-                style: const TextStyle(color: clapMuted, fontSize: 13),
-              ),
-              const SizedBox(height: 10),
-              _stepContent(),
-              const SizedBox(height: 6),
-              if (currentStep > 0)
-                OutlinedButton(
-                  onPressed: loading
-                      ? null
-                      : () => setState(() => currentStep--),
-                  child: const Text('Back'),
-                ),
-              SizedBox(
-                height: 52,
-                child: FilledButton(
-                  onPressed: loading
-                      ? null
-                      : currentStep == 3
-                      ? _saveProfile
-                      : _nextStep,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: clapPurple,
-                    foregroundColor: Colors.white,
-                    overlayColor: Colors.white.withValues(alpha: 0.12),
-                    elevation: 1,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  child: loading
-                      ? const SizedBox(
-                          height: 22,
-                          width: 22,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : Text(
-                          currentStep == 3
-                              ? 'Save profile privately'
-                              : 'Continue',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
+              Expanded(
+                child: ListView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.fromLTRB(22, 12, 22, 12),
+                  children: [
+                    if (currentStep == 0)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Center(
+                          child: Image.asset(
+                            'assets/images/clap24_logo.png',
+                            height: 42,
+                            fit: BoxFit.contain,
                           ),
                         ),
+                      ),
+                    Text(
+                      'STEP 0${currentStep + 1} OF 04',
+                      style: const TextStyle(
+                        color: clapPurple,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: LinearProgressIndicator(
+                        value: (currentStep + 1) / 4,
+                        minHeight: 6,
+                        backgroundColor: const Color(0xFFE8E3EB),
+                        color: clapPurple,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      stepNames[currentStep],
+                      style: const TextStyle(color: clapMuted, fontSize: 13),
+                    ),
+                    const SizedBox(height: 10),
+                    _stepContent(),
+                    const SizedBox(height: 6),
+                  ],
                 ),
               ),
-              if (currentStep == 3)
-                TextButton(
-                  onPressed: loading ? null : _saveProfile,
-                  child: const Text(
-                    'Skip portfolio and save',
-                    style: TextStyle(color: clapPurple),
-                  ),
+
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (currentStep > 0)
+                      OutlinedButton(
+                        onPressed: loading
+                            ? null
+                            : () => setState(() => currentStep--),
+                        child: const Text('Back'),
+                      ),
+                    SizedBox(
+                      height: 52,
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: loading
+                            ? null
+                            : currentStep == 3
+                            ? _saveProfile
+                            : _nextStep,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: clapPurple,
+                          foregroundColor: Colors.white,
+                          overlayColor: Colors.white.withValues(alpha: 0.12),
+                          elevation: 1,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: loading
+                            ? const SizedBox(
+                                height: 22,
+                                width: 22,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Text(
+                                currentStep == 3
+                                    ? 'Save profile privately'
+                                    : 'Continue',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                      ),
+                    ),
+                    if (currentStep == 3)
+                      TextButton(
+                        onPressed: loading ? null : _saveProfile,
+                        child: const Text(
+                          'Skip portfolio and save',
+                          style: TextStyle(color: clapPurple),
+                        ),
+                      ),
+                  ],
                 ),
+              ),
             ],
           ),
         ),
