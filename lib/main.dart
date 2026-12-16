@@ -8,6 +8,12 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:country_state_city/country_state_city.dart' as csc;
+import 'package:url_launcher/url_launcher.dart';
+
+import 'models/project_model.dart';
+import 'services/project_service.dart';
+
+import 'screens/post.dart';
 
 import 'firebase_options.dart';
 import 'models/user_model.dart';
@@ -1331,15 +1337,50 @@ class _AuthPageState extends State<AuthPage> {
 class ClapHomePage extends StatefulWidget {
   final UserModel profile;
 
-const ClapHomePage({super.key, required this.profile});
+  const ClapHomePage({super.key, required this.profile});
 
   @override
   State<ClapHomePage> createState() => _ClapHomePageState();
 }
 
 class _ClapHomePageState extends State<ClapHomePage> {
+  late UserModel _profile;
+
   int selectedTab = 0;
   String selectedCategory = 'All';
+
+  @override
+  void initState() {
+    super.initState();
+    _profile = widget.profile;
+  }
+
+  Future<void> _refreshProfile() async {
+    final updatedProfile = await UserService().getUserProfile(_profile.uid);
+
+    if (!mounted || updatedProfile == null) return;
+
+    setState(() {
+      _profile = updatedProfile;
+    });
+  }
+
+  Future<void> _editProfile() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ProfileSetupPage(
+          profile: _profile,
+          isEditing: true,
+          onCompleted: () {
+            Navigator.of(context).pop();
+          },
+        ),
+      ),
+    );
+
+    await _refreshProfile();
+  }
 
   final List<String> categories = [
     'All',
@@ -1447,13 +1488,9 @@ class _ClapHomePageState extends State<ClapHomePage> {
       case 0:
         return _buildHomeFeed();
       case 1:
-        return ExplorePage(currentUser: widget.profile);
+        return ExplorePage(currentUser: _profile);
       case 2:
-        return const PlaceholderPage(
-          title: 'Create a post',
-          subtitle: 'Share an opportunity or project on CLAP.',
-          icon: Icons.add_circle_outline,
-        );
+        return PostLandingPage(profile: _profile);
       case 3:
         return const PlaceholderPage(
           title: 'Messages',
@@ -1461,7 +1498,11 @@ class _ClapHomePageState extends State<ClapHomePage> {
           icon: Icons.chat_bubble_outline,
         );
       case 4:
-        return const ProfilePage();
+        return ProfilePage(
+          profile: _profile,
+          onEdit: _editProfile,
+          onProfileChanged: _refreshProfile,
+        );
       default:
         return _buildHomeFeed();
     }
@@ -1765,56 +1806,756 @@ class OpportunityCard extends StatelessWidget {
 // --------------------------------------------------
 
 class ProfilePage extends StatelessWidget {
-  const ProfilePage({super.key});
+  final UserModel profile;
+  final VoidCallback onEdit;
+  final Future<void> Function() onProfileChanged;
+
+  const ProfilePage({
+    super.key,
+    required this.profile,
+    required this.onEdit,
+    required this.onProfileChanged,
+  });
 
   Future<void> signOut() async {
     try {
       await GoogleSignIn.instance.signOut();
     } catch (_) {
-      // Continue with Firebase sign-out even if Google sign-out fails.
+      // Continue with Firebase sign-out.
     }
 
     await FirebaseAuth.instance.signOut();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(25),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.person_outline, size: 55, color: clapPurple),
-            const SizedBox(height: 18),
-            const Text(
-              'Your profile',
-              style: TextStyle(
-                fontSize: 23,
-                fontWeight: FontWeight.bold,
-                color: clapText,
-              ),
+  Widget _sectionTitle(String title, {String? subtitle}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: clapText,
             ),
-            const SizedBox(height: 9),
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 3),
             Text(
-              user?.email ?? user?.phoneNumber ?? 'Signed in to CLAP',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: clapMuted, fontSize: 14),
-            ),
-            const SizedBox(height: 25),
-            OutlinedButton.icon(
-              onPressed: signOut,
-              icon: const Icon(Icons.logout),
-              label: const Text('Log out'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: clapPurple,
-                side: const BorderSide(color: clapPurple),
-              ),
+              subtitle,
+              style: const TextStyle(fontSize: 12, color: clapMuted),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionCard({required Widget child}) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(17),
+      margin: const EdgeInsets.only(bottom: 18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: const Color(0xFFECE8EE)),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _chips(List<String> values) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: values.map((value) {
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF3EDF5),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(
+            value,
+            style: const TextStyle(
+              color: clapPurple,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _detailRow(String label, String value) {
+    if (value.trim().isEmpty) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              color: clapMuted,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: const TextStyle(
+              color: clapText,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryCard(String title, String value, IconData icon) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 15),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: const Color(0xFFECE8EE)),
         ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: clapPurple, size: 21),
+            const SizedBox(height: 11),
+            Text(
+              value.isEmpty ? 'Not added' : value,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: clapText,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(title, style: const TextStyle(color: clapMuted, fontSize: 10)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _portfolioLinks() {
+    final links = <Map<String, dynamic>>[
+      if (profile.portfolioUrl.isNotEmpty)
+        {'platform': 'Portfolio website', 'url': profile.portfolioUrl},
+      ...profile.portfolioLinks,
+    ];
+
+    if (links.isEmpty) return const SizedBox.shrink();
+
+    return _sectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionTitle('Portfolio & Links'),
+          ...links.map((link) {
+            final platform = (link['platform'] ?? 'Portfolio').toString();
+            final url = (link['url'] ?? '').toString();
+
+            if (url.isEmpty) return const SizedBox.shrink();
+
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 13),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.link, color: clapPurple, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          platform.toUpperCase(),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: clapText,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        InkWell(
+                          onTap: () async {
+                            final normalizedUrl =
+                                url.startsWith('http://') ||
+                                    url.startsWith('https://')
+                                ? url
+                                : 'https://$url';
+
+                            final uri = Uri.tryParse(normalizedUrl);
+
+                            if (uri != null &&
+                                (uri.scheme == 'https' ||
+                                    uri.scheme == 'http') &&
+                                uri.host.isNotEmpty) {
+                              try {
+                                final launched = await launchUrl(
+                                  uri,
+                                  mode: LaunchMode.externalApplication,
+                                );
+
+                                if (!launched) {
+                                  debugPrint('Unable to open link: $url');
+                                }
+                              } catch (e) {
+                                debugPrint('Link opening failed: $e');
+                              }
+                            }
+                          },
+                          child: Text(
+                            url,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: clapPurple,
+                              decoration: TextDecoration.underline,
+                              decorationColor: clapPurple,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _featuredProjects() {
+    if (profile.featuredProjects.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return _sectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionTitle(
+            'Featured Projects',
+            subtitle: 'Selected work and creative contributions',
+          ),
+          ...profile.featuredProjects.map((project) {
+            final title = (project['title'] ?? 'Untitled project').toString();
+            final category = (project['category'] ?? '').toString();
+            final role = (project['role'] ?? '').toString();
+            final description = (project['description'] ?? '').toString();
+
+            return Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFAF8FB),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: clapText,
+                    ),
+                  ),
+                  if (category.isNotEmpty || role.isNotEmpty) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      [
+                        category,
+                        role,
+                      ].where((item) => item.isNotEmpty).join(' • '),
+                      style: const TextStyle(
+                        color: clapPurple,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  if (description.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      description,
+                      style: const TextStyle(
+                        color: clapMuted,
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteProject(
+    BuildContext context,
+    ProjectModel project,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete project?'),
+        content: Text(
+          'Are you sure you want to delete "${project.title}"? '
+          'This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      await ProjectService().deleteProject(project.id);
+
+      if (!context.mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Project deleted successfully.')),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Unable to delete project.')),
+      );
+
+      debugPrint('Delete project error: $e');
+    }
+  }
+
+  Widget _myProjects() {
+    return StreamBuilder<List<ProjectModel>>(
+      stream: ProjectService().watchProjectsByCreator(profile.uid),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return _sectionCard(
+            child: const Center(
+              child: CircularProgressIndicator(color: clapPurple),
+            ),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return _sectionCard(
+            child: const Text(
+              'Unable to load your projects. Please try again.',
+              style: TextStyle(color: clapMuted),
+            ),
+          );
+        }
+
+        final projects = snapshot.data ?? [];
+
+        return _sectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _sectionTitle(
+                'My Projects',
+                subtitle: '${projects.length} projects created',
+              ),
+
+              if (projects.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 18),
+                  child: Center(
+                    child: Column(
+                      children: [
+                        Icon(
+                          Icons.movie_creation_outlined,
+                          size: 38,
+                          color: clapMuted,
+                        ),
+                        SizedBox(height: 10),
+                        Text(
+                          'Your creative journey starts here.',
+                          style: TextStyle(
+                            color: clapText,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        SizedBox(height: 5),
+                        Text(
+                          'Projects you create will appear here.',
+                          style: TextStyle(color: clapMuted, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                ...projects.map((project) {
+                  final hasImage = project.mediaUrls.isNotEmpty;
+
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFAF8FB),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: hasImage
+                              ? Image.network(
+                                  project.mediaUrls.first,
+                                  width: 85,
+                                  height: 85,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => Container(
+                                    width: 85,
+                                    height: 85,
+                                    color: const Color(0xFFF0EAF2),
+                                    child: const Icon(
+                                      Icons.image_outlined,
+                                      color: clapPurple,
+                                    ),
+                                  ),
+                                )
+                              : Container(
+                                  width: 85,
+                                  height: 85,
+                                  color: const Color(0xFFF0EAF2),
+                                  child: const Icon(
+                                    Icons.movie_creation_outlined,
+                                    color: clapPurple,
+                                    size: 30,
+                                  ),
+                                ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                project.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: clapText,
+                                ),
+                              ),
+
+                              const SizedBox(height: 5),
+                              Text(
+                                project.category,
+                                style: const TextStyle(
+                                  color: clapPurple,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                project.description,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: clapMuted,
+                                  fontSize: 11,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Delete project',
+                          onPressed: () =>
+                              _confirmDeleteProject(context, project),
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            color: Colors.redAccent,
+                            size: 21,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final location = [
+      profile.city,
+      profile.region,
+      profile.country,
+    ].where((item) => item.trim().isNotEmpty).join(', ');
+
+    final roles = {
+      if (profile.primaryRole.isNotEmpty) profile.primaryRole,
+      ...profile.creativeRoles,
+    }.toList();
+
+    return Scaffold(
+      backgroundColor: clapBackground,
+      body: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 35),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'My Profile',
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w900,
+                          color: clapText,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: signOut,
+                        tooltip: 'Log out',
+                        icon: const Icon(Icons.logout, color: clapMuted),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 22),
+
+                  _sectionCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 39,
+                              backgroundColor: const Color(0xFFF0EAF2),
+                              backgroundImage:
+                                  profile.profileImageUrl.isNotEmpty
+                                  ? NetworkImage(profile.profileImageUrl)
+                                  : null,
+                              child: profile.profileImageUrl.isEmpty
+                                  ? const Icon(
+                                      Icons.person,
+                                      size: 39,
+                                      color: clapPurple,
+                                    )
+                                  : null,
+                            ),
+                            const SizedBox(width: 15),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    profile.fullName,
+                                    style: const TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w800,
+                                      color: clapText,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    profile.primaryRole,
+                                    style: const TextStyle(
+                                      color: clapPurple,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  if (location.isNotEmpty) ...[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      location,
+                                      style: const TextStyle(
+                                        color: clapMuted,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 20),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 47,
+                          child: FilledButton.icon(
+                            onPressed: onEdit,
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            label: const Text('Edit Profile'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: clapPurple,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  if (profile.bio.isNotEmpty)
+                    _sectionCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _sectionTitle('About Me'),
+                          Text(
+                            profile.bio,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              height: 1.6,
+                              color: clapText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                  Row(
+                    children: [
+                      _summaryCard(
+                        'Experience',
+                        profile.experienceLevel,
+                        Icons.workspace_premium_outlined,
+                      ),
+                      const SizedBox(width: 9),
+                      _summaryCard(
+                        'Skills',
+                        '${profile.skills.length} skills',
+                        Icons.auto_awesome_outlined,
+                      ),
+                      const SizedBox(width: 9),
+                      _summaryCard(
+                        'Availability',
+                        profile.availability,
+                        Icons.calendar_month_outlined,
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  if (roles.isNotEmpty)
+                    _sectionCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _sectionTitle('Professional Roles'),
+                          _chips(roles),
+                        ],
+                      ),
+                    ),
+
+                  if (profile.skills.isNotEmpty)
+                    _sectionCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _sectionTitle('Skills'),
+                          _chips(profile.skills),
+                        ],
+                      ),
+                    ),
+
+                  if (profile.lookingFor.isNotEmpty ||
+                      profile.preferredProjectTypes.isNotEmpty ||
+                      profile.workArrangement.isNotEmpty)
+                    _sectionCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _sectionTitle('Professional Details'),
+                          _detailRow(
+                            'LOOKING FOR',
+                            profile.lookingFor.join(', '),
+                          ),
+                          _detailRow(
+                            'PREFERRED PROJECT TYPES',
+                            profile.preferredProjectTypes.join(', '),
+                          ),
+                          _detailRow(
+                            'WORK ARRANGEMENT',
+                            profile.workArrangement.join(', '),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                  _portfolioLinks(),
+                  _featuredProjects(),
+                  _myProjects(),
+
+                  ProfileVisibilityCard(
+                    profile: profile,
+                    onChanged: onProfileChanged,
+                  ),
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: signOut,
+                      icon: const Icon(Icons.logout, size: 17),
+                      label: const Text('Log out of CLAP24'),
+                      style: TextButton.styleFrom(foregroundColor: clapMuted),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1870,11 +2611,13 @@ class PlaceholderPage extends StatelessWidget {
 class ProfileSetupPage extends StatefulWidget {
   final UserModel profile;
   final VoidCallback onCompleted;
+  final bool isEditing;
 
   const ProfileSetupPage({
     super.key,
     required this.profile,
     required this.onCompleted,
+    this.isEditing = false,
   });
 
   @override
@@ -2019,6 +2762,202 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
     'Graphic design',
     'Copywriting',
   ];
+
+  Widget _buildEditProfileScreen() {
+    final sections = [
+      {
+        'title': 'Personal Information',
+        'subtitle': 'Your name, photo, bio and location',
+        'icon': Icons.person_outline,
+      },
+      {
+        'title': 'Creative Identity',
+        'subtitle': 'Your roles, skills and experience',
+        'icon': Icons.movie_creation_outlined,
+      },
+      {
+        'title': 'Work Preferences',
+        'subtitle': 'Opportunities and availability',
+        'icon': Icons.work_outline,
+      },
+      {
+        'title': 'Portfolio & Projects',
+        'subtitle': 'Your work, links and featured projects',
+        'icon': Icons.collections_bookmark_outlined,
+      },
+    ];
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8F7F9),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFFF8F7F9),
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.close, color: clapText),
+          onPressed: loading ? null : () => Navigator.pop(context),
+        ),
+        title: const Text(
+          'Edit Profile',
+          style: TextStyle(
+            color: clapText,
+            fontSize: 19,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFEAE5ED)),
+              ),
+              child: Row(
+                children: [
+                  _profilePhotoPicker(),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Your professional identity',
+                          style: TextStyle(
+                            color: clapText,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          fullNameController.text,
+                          style: const TextStyle(
+                            color: clapMuted,
+                            fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        const Text(
+                          'Keep your profile up to date.',
+                          style: TextStyle(color: clapMuted, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+
+            ...List.generate(sections.length, (index) {
+              final section = sections[index];
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFFEAE5ED)),
+                ),
+                child: Material(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  clipBehavior: Clip.antiAlias,
+                  child: Theme(
+                    data: Theme.of(context)
+                        .copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      initiallyExpanded: index == 0,
+                      tilePadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 7,
+                      ),
+                      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                      leading: Icon(
+                        section['icon'] as IconData,
+                        color: clapPurple,
+                        size: 23,
+                      ),
+                      title: Text(
+                        section['title'] as String,
+                        style: const TextStyle(
+                          color: clapText,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        section['subtitle'] as String,
+                        style: const TextStyle(color: clapMuted, fontSize: 11),
+                      ),
+                      children: [
+                        _stepContent(step: index, editingLayout: true),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(18, 10, 18, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: loading ? null : () => Navigator.pop(context),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: clapPurple,
+                  minimumSize: const Size.fromHeight(50),
+                  side: const BorderSide(color: clapPurple),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: const Text('Cancel'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 2,
+              child: FilledButton(
+                onPressed: loading ? null : _saveProfile,
+                style: FilledButton.styleFrom(
+                  backgroundColor: clapPurple,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size.fromHeight(50),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: loading
+                    ? const SizedBox(
+                        height: 21,
+                        width: 21,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Text(
+                        'Save Changes',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -2709,7 +3648,11 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
       );
 
       if (!mounted) return;
-      _showMessage('Your profile has been saved privately.');
+      _showMessage(
+        widget.isEditing
+            ? 'Your profile has been updated successfully.'
+            : 'Your profile has been saved privately.',
+      );
       widget.onCompleted();
     } catch (error) {
       if (!mounted) return;
@@ -3441,96 +4384,101 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
     );
   }
 
-  Widget _stepContent() {
-    switch (currentStep) {
+  Widget _stepContent({int? step, bool editingLayout = false}) {
+    switch (step ?? currentStep) {
       case 0:
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final width = constraints.maxWidth;
-                final heroHeight = (width * 0.42).clamp(138.0, 158.0);
-                return SizedBox(
-                  height: heroHeight + 58,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Positioned(
-                        top: 8,
-                        right: -18,
-                        width: width * 0.76,
-                        height: heroHeight,
-                        child: ShaderMask(
-                          blendMode: BlendMode.dstIn,
-                          shaderCallback: (bounds) => const LinearGradient(
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                            colors: [
-                              Colors.transparent,
-                              Color(0x44FFFFFF),
-                              Colors.white,
-                            ],
-                            stops: [0.0, 0.24, 0.55],
-                          ).createShader(bounds),
-                          child: Image.asset(
-                            'assets/images/onboarding_hero.png',
-                            fit: BoxFit.contain,
-                            alignment: Alignment.centerRight,
+            if (!editingLayout)
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  final heroHeight = (width * 0.42).clamp(138.0, 158.0);
+                  return SizedBox(
+                    height: heroHeight + 58,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Positioned(
+                          top: 8,
+                          right: -18,
+                          width: width * 0.76,
+                          height: heroHeight,
+                          child: ShaderMask(
+                            blendMode: BlendMode.dstIn,
+                            shaderCallback: (bounds) => const LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              colors: [
+                                Colors.transparent,
+                                Color(0x44FFFFFF),
+                                Colors.white,
+                              ],
+                              stops: [0.0, 0.24, 0.55],
+                            ).createShader(bounds),
+                            child: Image.asset(
+                              'assets/images/onboarding_hero.png',
+                              fit: BoxFit.contain,
+                              alignment: Alignment.centerRight,
+                            ),
                           ),
                         ),
-                      ),
-                      Positioned(
-                        left: 0,
-                        top: -10,
-                        width: width * 0.48,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Create Your',
-                              style: TextStyle(
-                                fontFamily: 'Georgia',
-                                fontSize: width < 370 ? 23 : 25,
-                                height: 1.0,
-                                fontStyle: FontStyle.italic,
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF421044),
+                        Positioned(
+                          left: 0,
+                          top: -10,
+                          width: width * 0.48,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.isEditing ? 'Edit Your' : 'Create Your',
+                                style: TextStyle(
+                                  fontFamily: 'Georgia',
+                                  fontSize: width < 370 ? 23 : 25,
+                                  height: 1.0,
+                                  fontStyle: FontStyle.italic,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF421044),
+                                ),
                               ),
-                            ),
-                            Text(
-                              'Creative Identity',
-                              style: TextStyle(
-                                fontFamily: 'Georgia',
-                                fontSize: width < 370 ? 23 : 25,
-                                height: 1.0,
-                                fontStyle: FontStyle.italic,
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF421044),
+                              Text(
+                                widget.isEditing
+                                    ? 'Creative Profile'
+                                    : 'Creative Identity',
+                                style: TextStyle(
+                                  fontFamily: 'Georgia',
+                                  fontSize: width < 370 ? 23 : 25,
+                                  height: 1.0,
+                                  fontStyle: FontStyle.italic,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF421044),
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 6),
-                            const Text(
-                              'Where creative talent meets endless possibilities.',
-                              style: TextStyle(
-                                color: Color(0xFF66516D),
-                                fontSize: 12,
-                                height: 1.38,
+                              const SizedBox(height: 6),
+                              Text(
+                                widget.isEditing
+                                    ? 'Update your professional identity and creative journey.'
+                                    : 'Where creative talent meets endless possibilities.',
+                                style: TextStyle(
+                                  color: Color(0xFF66516D),
+                                  fontSize: 12,
+                                  height: 1.38,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      Positioned(
-                        left: width * 0.05,
-                        bottom: 3,
-                        child: _profilePhotoPicker(),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
+                        Positioned(
+                          left: width * 0.05,
+                          bottom: 3,
+                          child: _profilePhotoPicker(),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             const SizedBox(height: 4),
             _textField(
               label: 'Full professional name *',
@@ -4070,8 +5018,11 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
 
   @override
   Widget build(BuildContext context) {
-    const stepNames = [
-      'Introduction',
+    if (widget.isEditing) {
+      return _buildEditProfileScreen();
+    }
+    final stepNames = [
+      widget.isEditing ? 'Personal Information' : 'Introduction',
       'Creative identity',
       'Aspirations',
       'Portfolio',
@@ -4203,7 +5154,9 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
                               )
                             : Text(
                                 currentStep == 3
-                                    ? 'Save profile privately'
+                                    ? (widget.isEditing
+                                          ? 'Save Changes'
+                                          : 'Save profile privately')
                                     : 'Continue',
                                 style: const TextStyle(
                                   fontSize: 16,
@@ -4350,6 +5303,149 @@ class _FeaturedProjectDialogState extends State<_FeaturedProjectDialog> {
         ),
         FilledButton(onPressed: _submit, child: const Text('Add project')),
       ],
+    );
+  }
+}
+
+class ProfileVisibilityCard extends StatefulWidget {
+  final UserModel profile;
+  final Future<void> Function() onChanged;
+
+  const ProfileVisibilityCard({
+    super.key,
+    required this.profile,
+    required this.onChanged,
+  });
+
+  @override
+  State<ProfileVisibilityCard> createState() => _ProfileVisibilityCardState();
+}
+
+class _ProfileVisibilityCardState extends State<ProfileVisibilityCard> {
+  late bool isPublic;
+  bool isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    isPublic = widget.profile.visibility == 'public';
+  }
+
+  Future<void> changeVisibility(bool value) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(value ? 'Publish your profile?' : 'Make profile private?'),
+        content: Text(
+          value
+              ? 'Other CLAP24 users will be able to discover your profile.'
+              : 'Your profile will be removed from public discovery.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(value ? 'Publish' : 'Make Private'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => isSaving = true);
+
+    try {
+      if (value) {
+        await UserService().publishProfile(widget.profile.uid);
+      } else {
+        await UserService().unpublishProfile(widget.profile.uid);
+      }
+
+      if (!mounted) return;
+
+      await widget.onChanged();
+
+      if (!mounted) return;
+
+      setState(() {
+        isPublic = value;
+        isSaving = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            value
+                ? 'Your profile is now public.'
+                : 'Your profile is now private.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() => isSaving = false);
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not update visibility: $error')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.all(17),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: const Color(0xFFECE8EE)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isPublic ? Icons.public : Icons.lock_outline,
+            color: clapPurple,
+            size: 23,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Profile visibility',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: clapText,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  isSaving
+                      ? 'Updating visibility...'
+                      : isPublic
+                      ? 'Your profile is publicly visible'
+                      : 'Your profile is saved privately',
+                  style: const TextStyle(fontSize: 11, color: clapMuted),
+                ),
+              ],
+            ),
+          ),
+          Switch.adaptive(
+            value: isPublic,
+            activeTrackColor: clapPurple,
+            onChanged: isSaving ? null : changeVisibility,
+          ),
+        ],
+      ),
     );
   }
 }

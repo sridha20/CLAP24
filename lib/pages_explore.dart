@@ -1,4 +1,3 @@
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
@@ -7,6 +6,8 @@ import 'models/opportunity_model.dart';
 import 'models/post_model.dart';
 import 'services/opportunity_service.dart';
 import 'services/post_service.dart';
+import 'services/project_service.dart';
+import 'models/project_model.dart';
 import 'pages_opportunity_details.dart';
 import 'pages_project_details.dart';
 
@@ -19,10 +20,7 @@ const Color _softPurple = Color(0xFFF7F3F8);
 class ExplorePage extends StatefulWidget {
   final UserModel currentUser;
 
-  const ExplorePage({
-    super.key,
-    required this.currentUser,
-  });
+  const ExplorePage({super.key, required this.currentUser});
 
   @override
   State<ExplorePage> createState() => _ExplorePageState();
@@ -32,6 +30,7 @@ class _ExplorePageState extends State<ExplorePage> {
   final TextEditingController _searchController = TextEditingController();
   final OpportunityService _opportunityService = OpportunityService();
   final PostService _postService = PostService();
+  final ProjectService _projectService = ProjectService();
 
   String _searchText = '';
 
@@ -93,8 +92,7 @@ class _ExplorePageState extends State<ExplorePage> {
   final List<Map<String, dynamic>> _demoOpportunities = [
     {
       'title': 'Actors Required for a Short Film',
-      'description':
-          'A student film project looking for passionate performers for lead and supporting roles.',
+      'description': 'A student film project looking for passionate performers for lead and supporting roles.',
       'opportunityType': 'Casting',
       'rolesRequired': ['Actor', 'Actress'],
       'location': 'Hyderabad',
@@ -105,8 +103,7 @@ class _ExplorePageState extends State<ExplorePage> {
     },
     {
       'title': 'Assistant Director – Indie Film',
-      'description':
-          'Join a fictional independent film project and gain hands-on experience on set.',
+      'description': 'Join a fictional independent film project and gain hands-on experience on set.',
       'opportunityType': 'Film Project',
       'rolesRequired': ['Director', 'Assistant Director'],
       'location': 'Hyderabad',
@@ -117,8 +114,7 @@ class _ExplorePageState extends State<ExplorePage> {
     },
     {
       'title': 'Screenplay Writer Collaboration',
-      'description':
-          'Looking for creative writers to collaborate on an original short-film screenplay.',
+      'description': 'Looking for creative writers to collaborate on an original short-film screenplay.',
       'opportunityType': 'Collaboration',
       'rolesRequired': ['Writer', 'Screenplay'],
       'location': 'Remote',
@@ -195,9 +191,7 @@ class _ExplorePageState extends State<ExplorePage> {
     }).toList();
   }
 
-  List<Map<String, dynamic>> _filteredDemoOpportunities({
-    bool limit = true,
-  }) {
+  List<Map<String, dynamic>> _filteredDemoOpportunities({bool limit = true}) {
     final roles = [
       widget.currentUser.primaryRole,
       ...widget.currentUser.creativeRoles,
@@ -224,17 +218,20 @@ class _ExplorePageState extends State<ExplorePage> {
 
       for (final role in List<String>.from(item['rolesRequired'])) {
         final normalRole = _normalise(role);
-        if (roles.any((userRole) =>
-            userRole == normalRole ||
-            userRole.contains(normalRole) ||
-            normalRole.contains(userRole))) {
+        if (roles.any(
+          (userRole) =>
+              userRole == normalRole ||
+              userRole.contains(normalRole) ||
+              normalRole.contains(userRole),
+        )) {
           total += 3;
         }
       }
 
       final type = _normalise(item['opportunityType'].toString());
-      if (interests.any((interest) =>
-          type.contains(interest) || interest.contains(type))) {
+      if (interests.any(
+        (interest) => type.contains(interest) || interest.contains(type),
+      )) {
         total += 2;
       }
 
@@ -246,9 +243,7 @@ class _ExplorePageState extends State<ExplorePage> {
     return limit ? results.take(3).toList() : results;
   }
 
-  List<Map<String, dynamic>> _filteredDemoProjects({
-    bool limit = true,
-  }) {
+  List<Map<String, dynamic>> _filteredDemoProjects({bool limit = true}) {
     final results = _demoProjects.where((project) {
       return _matchesSearch([
         project['postType'].toString(),
@@ -257,8 +252,9 @@ class _ExplorePageState extends State<ExplorePage> {
       ]);
     }).toList();
 
-    results.sort((a, b) =>
-        (b['likeCount'] as int).compareTo(a['likeCount'] as int));
+    results.sort(
+      (a, b) => (b['likeCount'] as int).compareTo(a['likeCount'] as int),
+    );
 
     return limit ? results.take(3).toList() : results;
   }
@@ -280,8 +276,11 @@ class _ExplorePageState extends State<ExplorePage> {
     final sorted = [...opportunities];
 
     sorted.sort((a, b) {
-      return _opportunityScore(b, userRoles, interests)
-          .compareTo(_opportunityScore(a, userRoles, interests));
+      return _opportunityScore(
+        b,
+        userRoles,
+        interests,
+      ).compareTo(_opportunityScore(a, userRoles, interests));
     });
 
     final filtered = sorted.where((opportunity) {
@@ -310,28 +309,28 @@ class _ExplorePageState extends State<ExplorePage> {
     for (final role in opportunity.rolesRequired) {
       final normalRole = _normalise(role);
 
-      if (roles.any((userRole) =>
-          userRole == normalRole ||
-          userRole.contains(normalRole) ||
-          normalRole.contains(userRole))) {
+      if (roles.any(
+        (userRole) =>
+            userRole == normalRole ||
+            userRole.contains(normalRole) ||
+            normalRole.contains(userRole),
+      )) {
         score += 3;
       }
     }
 
     final type = _normalise(opportunity.opportunityType);
 
-    if (interests.any((interest) =>
-        type.contains(interest) || interest.contains(type))) {
+    if (interests.any(
+      (interest) => type.contains(interest) || interest.contains(type),
+    )) {
       score += 2;
     }
 
     return score;
   }
 
-  List<PostModel> _trendingPosts(
-    List<PostModel> posts, {
-    bool limit = true,
-  }) {
+  List<PostModel> _trendingPosts(List<PostModel> posts, {bool limit = true}) {
     final filtered = posts.where((post) {
       if (_searchText.isEmpty) return true;
 
@@ -452,18 +451,11 @@ class _ExplorePageState extends State<ExplorePage> {
         if (item is PostModel) {
           return _TrendingProjectCard(post: item);
         }
-        return _DemoTrendingProjectCard(
-          data: item as Map<String, dynamic>,
-        );
+        return _DemoTrendingProjectCard(data: item as Map<String, dynamic>);
       },
       searchValues: (item) {
         if (item is PostModel) {
-          return [
-            item.creatorName,
-            item.content,
-            item.postType,
-            ...item.tags,
-          ];
+          return [item.creatorName, item.content, item.postType, ...item.tags];
         }
         final data = item as Map<String, dynamic>;
         return [
@@ -510,6 +502,7 @@ class _ExplorePageState extends State<ExplorePage> {
           ),
           SliverToBoxAdapter(child: _buildTalentSection()),
           SliverToBoxAdapter(child: _buildOpportunitySection()),
+          SliverToBoxAdapter(child: _buildCommunityProjectsSection()),
           SliverToBoxAdapter(child: _buildTrendingSection()),
           const SliverToBoxAdapter(child: SizedBox(height: 30)),
         ],
@@ -599,10 +592,7 @@ class _ExplorePageState extends State<ExplorePage> {
               children: [
                 Text(
                   'See all',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                 ),
                 SizedBox(width: 3),
                 Icon(Icons.arrow_forward_rounded, size: 15),
@@ -666,9 +656,7 @@ class _ExplorePageState extends State<ExplorePage> {
                 itemCount: filteredProfiles.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 13),
                 itemBuilder: (context, index) {
-                  return _TalentCard(
-                    data: filteredProfiles[index].data(),
-                  );
+                  return _TalentCard(data: filteredProfiles[index].data());
                 },
               );
             },
@@ -734,9 +722,7 @@ class _ExplorePageState extends State<ExplorePage> {
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Column(
                 children: recommended.map((opportunity) {
-                  return _OpportunityExploreCard(
-                    opportunity: opportunity,
-                  );
+                  return _OpportunityExploreCard(opportunity: opportunity);
                 }).toList(),
               ),
             );
@@ -762,6 +748,224 @@ class _ExplorePageState extends State<ExplorePage> {
         children: opportunities.map((item) {
           return _DemoOpportunityCard(data: item);
         }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildCommunityProjectsSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 25, 20, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Community Projects',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: _purple,
+                ),
+              ),
+              const SizedBox(height: 5),
+              const Text(
+                'Discover creative projects shared by the community.',
+                style: TextStyle(fontSize: 13, color: _muted),
+              ),
+            ],
+          ),
+        ),
+        StreamBuilder<List<ProjectModel>>(
+          stream: _projectService.watchAllProjects(),
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              debugPrint('COMMUNITY PROJECTS ERROR: ${snapshot.error}');
+              return _sectionMessage(
+                'Unable to load community projects.',
+                icon: Icons.error_outline,
+              );
+            }
+
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return _loadingColumn();
+            }
+
+            final query = _searchText.trim().toLowerCase();
+            final projects = (snapshot.data ?? []).where((project) {
+              if (query.isEmpty) return true;
+
+              return [
+                project.title,
+                project.description,
+                project.category,
+                project.projectType,
+                project.ownerName,
+              ].any((value) => value.toLowerCase().contains(query));
+            }).toList();
+
+            if (projects.isEmpty) {
+              return _sectionMessage(
+                query.isEmpty
+                    ? 'No community projects have been shared yet.'
+                    : 'No matching community projects found.',
+                icon: Icons.movie_creation_outlined,
+              );
+            }
+
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Column(
+                children: projects.map(_communityProjectCard).toList(),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _communityProjectCard(ProjectModel project) {
+    final hasImage =
+        project.mediaUrls.isNotEmpty &&
+        project.mediaUrls.first.trim().isNotEmpty;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: _softPurple),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (hasImage)
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(17),
+              ),
+              child: Image.network(
+                project.mediaUrls.first,
+                width: double.infinity,
+                height: 175,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => Container(
+                  height: 130,
+                  color: _softPurple,
+                  child: const Center(
+                    child: Icon(
+                      Icons.image_not_supported_outlined,
+                      color: _purple,
+                      size: 35,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.all(15),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        project.title,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: _purple,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _softPurple,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        project.status,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: _purple,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 7),
+                Text(
+                  '${project.category} • ${project.projectType}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: _muted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (project.description.trim().isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    project.description,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      height: 1.45,
+                      color: Colors.black87,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 13),
+                Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 15,
+                      backgroundColor: _softPurple,
+                      backgroundImage: project.ownerImageUrl.isNotEmpty
+                          ? NetworkImage(project.ownerImageUrl)
+                          : null,
+                      child: project.ownerImageUrl.isEmpty
+                          ? const Icon(
+                              Icons.person_outline,
+                              size: 17,
+                              color: _purple,
+                            )
+                          : null,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        project.ownerName.isEmpty
+                            ? 'Community creator'
+                            : project.ownerName,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: _muted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -840,9 +1044,7 @@ class _ExplorePageState extends State<ExplorePage> {
   Widget _loadingColumn() {
     return const Padding(
       padding: EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-      child: Center(
-        child: CircularProgressIndicator(color: _purple),
-      ),
+      child: Center(child: CircularProgressIndicator(color: _purple)),
     );
   }
 
@@ -911,9 +1113,9 @@ class _SeeAllPageState extends State<_SeeAllPage> {
     final query = _query.trim().toLowerCase();
 
     return items.where((item) {
-      return widget.searchValues(item).any(
-        (value) => value.toLowerCase().contains(query),
-      );
+      return widget
+          .searchValues(item)
+          .any((value) => value.toLowerCase().contains(query));
     }).toList();
   }
 
@@ -944,10 +1146,7 @@ class _SeeAllPageState extends State<_SeeAllPage> {
               children: [
                 Text(
                   widget.subtitle,
-                  style: const TextStyle(
-                    color: _muted,
-                    fontSize: 13,
-                  ),
+                  style: const TextStyle(color: _muted, fontSize: 13),
                 ),
                 const SizedBox(height: 16),
                 TextField(
@@ -955,10 +1154,7 @@ class _SeeAllPageState extends State<_SeeAllPage> {
                   onChanged: (value) => setState(() => _query = value),
                   decoration: InputDecoration(
                     hintText: 'Search ${widget.title.toLowerCase()}...',
-                    hintStyle: const TextStyle(
-                      color: _muted,
-                      fontSize: 12,
-                    ),
+                    hintStyle: const TextStyle(color: _muted, fontSize: 12),
                     prefixIcon: const Icon(
                       Icons.search_rounded,
                       color: _purple,
@@ -980,9 +1176,7 @@ class _SeeAllPageState extends State<_SeeAllPage> {
                     ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(15),
-                      borderSide: const BorderSide(
-                        color: Color(0xFFE8DDEB),
-                      ),
+                      borderSide: const BorderSide(color: Color(0xFFE8DDEB)),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(15),
@@ -1031,18 +1225,11 @@ class _SeeAllPageState extends State<_SeeAllPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.search_off_rounded,
-                size: 38,
-                color: _purple,
-              ),
+              Icon(Icons.search_off_rounded, size: 38, color: _purple),
               SizedBox(height: 12),
               Text(
                 'No matching results found.',
-                style: TextStyle(
-                  color: _muted,
-                  fontSize: 14,
-                ),
+                style: TextStyle(color: _muted, fontSize: 14),
               ),
             ],
           ),
@@ -1066,10 +1253,7 @@ class _TalentCard extends StatelessWidget {
   final Map<String, dynamic> data;
   final bool isDemo;
 
-  const _TalentCard({
-    required this.data,
-    this.isDemo = false,
-  });
+  const _TalentCard({required this.data, this.isDemo = false});
 
   @override
   Widget build(BuildContext context) {
@@ -1105,9 +1289,7 @@ class _TalentCard extends StatelessWidget {
                     color: Colors.white,
                     fontSize: 14,
                     fontWeight: FontWeight.w800,
-                    shadows: [
-                      Shadow(color: Colors.black45, blurRadius: 8),
-                    ],
+                    shadows: [Shadow(color: Colors.black45, blurRadius: 8)],
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -1119,9 +1301,7 @@ class _TalentCard extends StatelessWidget {
                     color: Colors.white,
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    shadows: [
-                      Shadow(color: Colors.black45, blurRadius: 8),
-                    ],
+                    shadows: [Shadow(color: Colors.black45, blurRadius: 8)],
                   ),
                 ),
                 if (isDemo) ...[
@@ -1154,8 +1334,9 @@ class _DemoOpportunityCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final location =
-        data['isRemote'] == true ? 'Remote' : data['location'].toString();
+    final location = data['isRemote'] == true
+        ? 'Remote'
+        : data['location'].toString();
 
     final now = DateTime.now();
 
@@ -1179,9 +1360,8 @@ class _DemoOpportunityCard extends StatelessWidget {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => OpportunityDetailsPage(
-              opportunity: demoOpportunity,
-            ),
+            builder: (_) =>
+                OpportunityDetailsPage(opportunity: demoOpportunity),
           ),
         );
       },
@@ -1250,17 +1430,15 @@ class _OpportunityExploreCard extends StatelessWidget {
     final location = opportunity.isRemote
         ? 'Remote'
         : opportunity.location.isEmpty
-            ? 'Location not specified'
-            : opportunity.location;
+        ? 'Location not specified'
+        : opportunity.location;
 
     return GestureDetector(
       onTap: () {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => OpportunityDetailsPage(
-              opportunity: opportunity,
-            ),
+            builder: (_) => OpportunityDetailsPage(opportunity: opportunity),
           ),
         );
       },
@@ -1344,9 +1522,7 @@ class _DemoTrendingProjectCard extends StatelessWidget {
       onTap: () {
         Navigator.push(
           context,
-          MaterialPageRoute(
-            builder: (_) => ProjectDetailsPage(post: demoPost),
-          ),
+          MaterialPageRoute(builder: (_) => ProjectDetailsPage(post: demoPost)),
         );
       },
       child: _PhotoFeedCard(
@@ -1401,16 +1577,13 @@ class _TrendingProjectCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final imageUrl =
-        post.imageUrls.isNotEmpty ? post.imageUrls.first : '';
+    final imageUrl = post.imageUrls.isNotEmpty ? post.imageUrls.first : '';
 
     return GestureDetector(
       onTap: () {
         Navigator.push(
           context,
-          MaterialPageRoute(
-            builder: (_) => ProjectDetailsPage(post: post),
-          ),
+          MaterialPageRoute(builder: (_) => ProjectDetailsPage(post: post)),
         );
       },
       child: _PhotoFeedCard(
@@ -1491,12 +1664,7 @@ class _PhotoFeedCard extends StatelessWidget {
         children: [
           _PhotoBackground(imageUrl: imageUrl),
           const _BottomPhotoGradient(),
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 15,
-            child: child,
-          ),
+          Positioned(left: 16, right: 16, bottom: 15, child: child),
         ],
       ),
     );
@@ -1538,11 +1706,7 @@ class _PhotoBackground extends StatelessWidget {
     return Container(
       color: const Color(0xFFE8E0EA),
       alignment: Alignment.center,
-      child: const Icon(
-        Icons.image_outlined,
-        size: 38,
-        color: _purple,
-      ),
+      child: const Icon(Icons.image_outlined, size: 38, color: _purple),
     );
   }
 }
@@ -1557,11 +1721,7 @@ class _BottomPhotoGradient extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [
-            Colors.transparent,
-            Color(0x16000000),
-            Color(0xB8000000),
-          ],
+          colors: [Colors.transparent, Color(0x16000000), Color(0xB8000000)],
           stops: [0.35, 0.65, 1],
         ),
       ),

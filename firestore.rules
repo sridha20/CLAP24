@@ -136,8 +136,31 @@ service cloud.firestore {
           );
       }
     }
+// Creative Projects
+match /projects/{projectId} {
 
-    // Conversations
+  // Signed-in users can view community projects.
+  allow read: if isSignedIn();
+
+  // A user can only create a project under their own UID.
+  allow create:
+    if isSignedIn()
+    && request.resource.data.ownerId == request.auth.uid
+    && request.resource.data.id == projectId;
+
+  // Only the original owner can update their project.
+  // Ownership cannot be transferred through an update.
+  allow update:
+    if isSignedIn()
+    && resource.data.ownerId == request.auth.uid
+    && request.resource.data.ownerId == resource.data.ownerId
+    && request.resource.data.id == resource.data.id;
+
+  // Only the owner can delete their project.
+  allow delete:
+    if isSignedIn()
+    && resource.data.ownerId == request.auth.uid;
+}
     match /conversations/{conversationId} {
 
       allow read:
